@@ -1,0 +1,26 @@
+{
+  "name": "com.xsec.artex",
+  "version": "0.1.0",
+  "description": "XSEC and ARTEX autonomous pentest bridge: MCP tools, read-only observability UI, main-session messaging, finding retest trigger, and evidence-backed xSec reporting",
+  "author": {
+    "name": "XSEC"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/xsec-labs/xsec-plugin-artex",
+  "interface": {
+    "displayName": "ARTEX 协同",
+    "shortDescription": "联动 xSec 与 ARTEX：下发任务、查看探索链路与原始流量、触发复测并由 xSec 核验出报告",
+    "longDescription": "XSEC 官方插件：ARTEX 协同。提供 25 个 ARTEX MCP 工具与全景工作台，支持任务列表、会话、总览、探索链路、播报板、发现、复测、测试资产、资产覆盖图、只读拦截审批、报告、全局对话及双通道原始流量详情，默认锁定本地回环部署并支持由 xSec 核验出正式报告。",
+    "developerName": "XSEC",
+    "category": "Security",
+    "capabilities": [
+      "XSEC Desktop"
+    ],
+    "websiteURL": "https://github.com/xsec-labs/xsec-plugin-artex",
+    "defaultPrompt": [
+      "打开 ARTEX 协同",
+      "检查 ARTEX 连接状态并查看任务列表"
+    ],
+    "brandColor": "#2F6F5E"
+  }
+}

@@ -1,0 +1,48 @@
+name: Plugin CI
+
+on:
+  push:
+    branches: [main, beta]
+  pull_request:
+    branches: [main, beta]
+
+permissions:
+  contents: read
+
+jobs:
+  sidecar-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sidecar/go.mod
+      - name: Vet and test Go MCP sidecar
+        working-directory: sidecar
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test -race ./...
+      - name: Cross-compile three supported platforms
+        working-directory: sidecar
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOOS=darwin GOARCH=arm64 go build -o /tmp/artex-mcp-darwin ./cmd/artex-mcp
+          GOOS=linux GOARCH=amd64 go build -o /tmp/artex-mcp-linux ./cmd/artex-mcp
+          GOOS=windows GOARCH=amd64 go build -o /tmp/artex-mcp.exe ./cmd/artex-mcp
+
+  frontend-and-manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm run check
+      - run: node --test tests/*.test.mjs
