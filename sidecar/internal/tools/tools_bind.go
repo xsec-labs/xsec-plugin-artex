@@ -61,9 +61,8 @@ func (s *Server) handleDiagnostics(ctx context.Context, call callContext, raw js
 		"base_url":               call.resolved.Policy.BaseURL,
 		"allow_remote_endpoint":  call.resolved.Policy.AllowRemote,
 		"timeout_seconds":        call.resolved.Policy.TimeoutSeconds,
-		"password_configured":    s.creds.AdminPassword != "",
-		"bearer_configured":      s.creds.BearerToken != "",
-		"credentials_configured": s.creds.HasAny(),
+		"auth_mode":              call.resolved.AuthMode,
+		"credentials_configured": s.secret != "",
 		"health":                 health,
 		"auth_status":            authStatus,
 	}, nil

@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xsec-labs/xsec-plugins/sdk/go/hostsdk"
 
 	"github.com/xsec-labs/xsec-plugin-artex/sidecar/internal/artexclient"
 	"github.com/xsec-labs/xsec-plugin-artex/sidecar/internal/bindstore"
@@ -29,7 +29,7 @@ func TestFailFastAuthAndLoopbackGuard(t *testing.T) {
 	mcpSrv := NewServer(Config{
 		Store:    st,
 		Resolver: resolver,
-		Creds:    artexclient.Credentials{AdminPassword: "wrong-password"},
+		Secret:   "wrong-password",
 	})
 	clientT, serverT := sdk.NewInMemoryTransports()
 	go func() { _ = mcpSrv.Run(ctx, serverT) }()
@@ -80,6 +80,7 @@ func TestEmbeddedHostRPCResolution(t *testing.T) {
 					hostctx.ConfigKeyBaseURL:        artexSrv.URL,
 					hostctx.ConfigKeyAllowRemote:    false,
 					hostctx.ConfigKeyTimeoutSeconds: 20,
+					hostctx.ConfigKeyAuthMode:       "bearer",
 				}},
 			})
 		default:
@@ -88,7 +89,7 @@ func TestEmbeddedHostRPCResolution(t *testing.T) {
 	}))
 	defer hostRPC.Close()
 
-	t.Setenv(hostctx.EnvRPCEndpoint, strings.Replace(hostRPC.URL, "localhost", "127.0.0.1", 1)+"/plugin-host-rpc")
+	t.Setenv(hostsdk.EndpointEnv, hostRPC.URL+"/plugin-host-rpc")
 	ctx := context.Background()
 	st, err := bindstore.Open(ctx, t.TempDir())
 	if err != nil {
@@ -99,11 +100,11 @@ func TestEmbeddedHostRPCResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFromEnv: %v", err)
 	}
-	resolved, err := resolver.Resolve(ctx, map[string]any{hostctx.ContextHandleMetaKey: "ctx-handle-1"}, "artex_diagnostics")
+	resolved, err := resolver.Resolve(ctx, map[string]any{hostsdk.ContextHandleMetaKey: "ctx-handle-1"}, "artex_diagnostics")
 	if err != nil {
 		t.Fatalf("Resolve embedded failed: %v", err)
 	}
-	if resolved.Identity.ProjectID != "prj-embedded" || resolved.Policy.BaseURL != artexSrv.URL {
+	if resolved.Identity.ProjectID != "prj-embedded" || resolved.Policy.BaseURL != artexSrv.URL || resolved.AuthMode != artexclient.AuthBearer {
 		t.Fatalf("unexpected resolved call: %+v", resolved)
 	}
 }

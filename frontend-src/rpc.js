@@ -2,12 +2,11 @@ export const CONFIG_KEYS = {
   baseUrl: "artex.base_url",
   allowRemote: "artex.allow_remote_endpoint",
   timeoutSeconds: "artex.request_timeout_seconds",
+  authMode: "artex.auth_mode",
 };
 
-export const SECRET_SLOTS = {
-  adminPassword: "artex-admin-password",
-  bearerToken: "artex-bearer-token",
-};
+// Desktop starts the MCP server only when every declared slot is filled, so the password and the token share one.
+export const CREDENTIAL_SLOT = "artex-credential";
 
 export function createHostAPI(host) {
   async function callHost(method, params = {}) {

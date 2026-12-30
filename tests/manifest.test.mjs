@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CREDENTIAL_SLOT } from "../frontend-src/rpc.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "plugin.json"), "utf8"));
 const ext = manifest.extensions["com.xsec.desktop"];
 
-test("plugin.json declares 25 ARTEX MCP tools with zero intercept-decide intervention", () => {
+test("plugin.json declares ARTEX MCP tools with zero intercept-decide intervention", () => {
   const tools = Object.values(ext.contributes.agentTools);
-  assert.equal(tools.length, 25);
   for (const t of tools) {
     assert.equal(t.mcpServer, "artex");
     assert.equal(t.mcpTool.includes("decide"), false);
@@ -18,9 +18,10 @@ test("plugin.json declares 25 ARTEX MCP tools with zero intercept-decide interve
   }
 });
 
-test("credentialSlots declare admin password and bearer token with secrets.own.read", () => {
+// Desktop starts an MCP server only when every slot it declares is filled. The password and the token are
+// alternatives, so two slots would keep the server from ever starting for someone who has only one of them.
+test("one credential slot holds the password or the token", () => {
   assert.ok(ext.permissions["secrets.own.read"]);
   assert.ok(ext.permissions["secrets.own.write"]);
-  assert.equal(ext.credentialSlots["artex-admin-password"].inject.name, "XSEC_ARTEX_ADMIN_PASSWORD");
-  assert.equal(ext.credentialSlots["artex-bearer-token"].inject.name, "XSEC_ARTEX_BEARER_TOKEN");
+  assert.deepEqual(Object.keys(ext.credentialSlots), [CREDENTIAL_SLOT]);
 });

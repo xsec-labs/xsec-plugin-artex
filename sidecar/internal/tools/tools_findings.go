@@ -167,19 +167,13 @@ func loadTaskRetests(ctx context.Context, client *artexclient.Client, taskID str
 	if err != nil {
 		return nil, err
 	}
-	items := make([]map[string]any, 0, len(ids))
-	for _, fid := range ids {
+	return fetchEach(ctx, ids, func(ctx context.Context, fid string) (map[string]any, error) {
 		retests, err := client.FindingRetests(ctx, fid)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, map[string]any{
-			"finding_id": fid,
-			"finding":    findingsMap[fid],
-			"retests":    retests,
-		})
-	}
-	return items, nil
+		return map[string]any{"finding_id": fid, "finding": findingsMap[fid], "retests": retests}, nil
+	})
 }
 
 func extractFindingIDs(raw json.RawMessage) ([]string, map[string]json.RawMessage, error) {

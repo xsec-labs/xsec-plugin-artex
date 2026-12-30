@@ -16,30 +16,43 @@ import (
 )
 
 const (
-	EnvAdminPassword = "XSEC_ARTEX_ADMIN_PASSWORD"
-	EnvBearerToken   = "XSEC_ARTEX_BEARER_TOKEN"
-	artexUsername    = "ARTEX"
-	tokenExpirySkew  = 5 * time.Minute
+	// EnvCredential carries the one ARTEX credential from the XSec vault. Desktop starts an MCP server only when
+	// every credential slot it declares is filled, so "a password or a token" has to be one slot plus an AuthMode.
+	EnvCredential   = "XSEC_ARTEX_CREDENTIAL"
+	artexUsername   = "ARTEX"
+	tokenExpirySkew = 5 * time.Minute
 )
 
-// Credentials holds the injected ARTEX secrets from XSec Secret Vault.
-type Credentials struct {
-	AdminPassword string
-	BearerToken   string
-}
+// AuthMode says what the configured credential is.
+type AuthMode string
 
-// CredentialsFromEnv reads injected ARTEX credentials from process environment.
-func CredentialsFromEnv() Credentials {
-	return Credentials{
-		AdminPassword: strings.TrimSpace(os.Getenv(EnvAdminPassword)),
-		BearerToken:   strings.TrimSpace(os.Getenv(EnvBearerToken)),
+const (
+	// AuthPassword logs in with the ARTEX administrator password and renews the JWT by itself.
+	AuthPassword AuthMode = "password"
+	// AuthBearer sends the credential as an already issued JWT.
+	AuthBearer AuthMode = "bearer"
+)
+
+// ParseAuthMode reads the auth mode setting; an unset one is AuthPassword.
+func ParseAuthMode(raw string) (AuthMode, error) {
+	switch mode := AuthMode(raw); mode {
+	case "":
+		return AuthPassword, nil
+	case AuthPassword, AuthBearer:
+		return mode, nil
+	default:
+		return "", fmt.Errorf("ARTEX 鉴权方式只能是 password 或 bearer，当前为 %q", raw)
 	}
 }
 
-// HasAny reports whether either Bearer token or admin password is configured.
-func (c Credentials) HasAny() bool {
-	return c.BearerToken != "" || c.AdminPassword != ""
+// Credentials is the ARTEX secret and how to use it.
+type Credentials struct {
+	Mode   AuthMode
+	Secret string
 }
+
+// SecretFromEnv reads the injected ARTEX credential.
+func SecretFromEnv() string { return strings.TrimSpace(os.Getenv(EnvCredential)) }
 
 // TokenCache caches an in-memory JWT obtained from POST /api/auth/login per base URL.
 type TokenCache struct {
@@ -60,11 +73,11 @@ func NewTokenCache() *TokenCache {
 // Resolve returns a valid Bearer JWT for baseURL, logging in once if needed.
 // Authentication failures propagate immediately (fail-fast).
 func (tc *TokenCache) Resolve(ctx context.Context, cfg AuthConfig) (string, error) {
-	if cfg.Creds.BearerToken != "" {
-		return cfg.Creds.BearerToken, nil
-	}
-	if cfg.Creds.AdminPassword == "" {
+	if cfg.Creds.Secret == "" {
 		return "", errors.New("未配置 ARTEX 凭据：请在「设置 → 插件 → ARTEX 协同」配置管理员密码或 Bearer Token")
+	}
+	if cfg.Creds.Mode == AuthBearer {
+		return cfg.Creds.Secret, nil
 	}
 	if tok, ok := tc.getValid(cfg.BaseURL); ok {
 		return tok, nil
@@ -112,7 +125,7 @@ func (tc *TokenCache) put(baseURL, token string, expiresAt time.Time) {
 }
 
 func loginJWT(ctx context.Context, cfg AuthConfig) (string, time.Time, error) {
-	body, err := json.Marshal(map[string]string{"username": artexUsername, "password": cfg.Creds.AdminPassword})
+	body, err := json.Marshal(map[string]string{"username": artexUsername, "password": cfg.Creds.Secret})
 	if err != nil {
 		return "", time.Time{}, err
 	}

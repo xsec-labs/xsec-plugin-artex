@@ -1,6 +1,6 @@
 {
   "name": "com.xsec.artex",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "XSEC and ARTEX autonomous pentest bridge: MCP tools, read-only observability UI, main-session messaging, finding retest trigger, and evidence-backed xSec reporting",
   "author": {
     "name": "XSEC"

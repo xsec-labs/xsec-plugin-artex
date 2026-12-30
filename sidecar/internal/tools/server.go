@@ -15,7 +15,7 @@ import (
 
 const (
 	ServerName    = "xsec-artex-mcp"
-	ServerVersion = "0.1.1"
+	ServerVersion = "0.1.2"
 )
 
 type handlerFn func(ctx context.Context, call callContext, raw json.RawMessage) (any, error)
@@ -34,7 +34,7 @@ type callContext struct {
 type Server struct {
 	store    *bindstore.Store
 	resolver *hostctx.Resolver
-	creds    artexclient.Credentials
+	secret   string
 	tokens   *artexclient.TokenCache
 	handlers map[string]handlerFn
 	mcp      *mcpsdk.StdioServer
@@ -44,7 +44,8 @@ type Server struct {
 type Config struct {
 	Store    *bindstore.Store
 	Resolver *hostctx.Resolver
-	Creds    artexclient.Credentials
+	// Secret is the ARTEX password or token; the auth mode setting of each call says which.
+	Secret string
 }
 
 // NewServer registers all ARTEX MCP tools and returns the ready stdio server.
@@ -52,7 +53,7 @@ func NewServer(cfg Config) *Server {
 	s := &Server{
 		store:    cfg.Store,
 		resolver: cfg.Resolver,
-		creds:    cfg.Creds,
+		secret:   cfg.Secret,
 		tokens:   artexclient.NewTokenCache(),
 		handlers: make(map[string]handlerFn),
 	}
@@ -97,7 +98,7 @@ func (s *Server) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}
 	client, err := artexclient.New(artexclient.Options{
 		Policy:     resolved.Policy,
-		Creds:      s.creds,
+		Creds:      artexclient.Credentials{Mode: resolved.AuthMode, Secret: s.secret},
 		TokenCache: s.tokens,
 	})
 	if err != nil {
@@ -156,9 +157,15 @@ func objSchema(props map[string]any, required ...string) map[string]any {
 	return out
 }
 
-func strProp(desc string) map[string]any  { return map[string]any{"type": "string", "description": desc} }
-func intProp(desc string) map[string]any  { return map[string]any{"type": "integer", "description": desc} }
-func boolProp(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
+func strProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+func intProp(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}
+func boolProp(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
 func strArrProp(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
