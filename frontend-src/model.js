@@ -58,6 +58,11 @@ export function parseTaskList(result) {
     .sort((a, b) => PHASE_ORDER[a.phase] - PHASE_ORDER[b.phase] || Number(b.id) - Number(a.id) || 0);
 }
 
+// 待审批列表是 ARTEX 全局的，只取属于这个任务的；没有带任务号的记录无法归属，不算进来。
+export function pendingOf(result, taskId) {
+  return listOf(result?.pending, "pending", "items").filter((item) => String(item.task_id ?? item.task ?? "") === taskId);
+}
+
 // 任务页顶部只给一个“现在该做什么”。xSec 这边有没有核验过，插件拿不到，所以不显示核验进度。
 export function nextStep(task, pendingApprovals = 0) {
   if (pendingApprovals > 0) {

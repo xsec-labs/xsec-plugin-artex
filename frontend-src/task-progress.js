@@ -3,7 +3,7 @@ import { entryList, entryText, pairs, rawData, recordFields } from "./fields.js"
 import { renderExplorationGraph } from "./graph-views.js";
 import { icon } from "./icons.js";
 import { DECISION_SOURCE, INTERCEPT_STATUS, NODE_STATE, NODE_TYPE, formatCount, formatTime, lookup, nodeType, relativeTime } from "./labels.js";
-import { listOf, tokenSum } from "./model.js";
+import { listOf, pendingOf, tokenSum } from "./model.js";
 import { createPager, createRegion, moreButton } from "./region.js";
 
 const VIEWS = [{ id: "feed", label: "动态" }, { id: "graph", label: "探索链路" }, { id: "approvals", label: "审批记录" }];
@@ -39,22 +39,10 @@ export function mountProgress(ctx, host) {
 
   void overview.reload();
   showView(VIEWS.some((v) => v.id === state.progressView) ? state.progressView : "feed");
-  // 审批数量显示在任务页顶部，不管当前看的是哪一块都要更新。
-  void loadPending();
-
-  async function loadPending() {
-    try {
-      const result = await ctx.api.callMCP("xsec.artex.intercept.list", { task_id: taskId, page: 1, size: 1, include_pending: true });
-      ctx.setPendingApprovals(pendingOf(result, taskId).length);
-    } catch (err) {
-      ctx.onStale(err);
-    }
-  }
 
   return {
     refresh({ full } = {}) {
       if (full) void overview.refresh();
-      void loadPending();
       view?.refresh(full);
     },
     dispose() {
@@ -174,11 +162,6 @@ function mountGraph(ctx, host, bar, taskId) {
   });
   void region.reload();
   return { refresh: (full) => full && region.refresh(), dispose: region.dispose };
-}
-
-// 待审批列表是 ARTEX 全局的，只取属于这个任务的；没有带任务号的记录无法归属，不算进来。
-function pendingOf(result, taskId) {
-  return listOf(result?.pending, "pending", "items").filter((item) => String(item.task_id ?? item.task ?? "") === taskId);
 }
 
 function mountApprovals(ctx, host, bar, taskId) {

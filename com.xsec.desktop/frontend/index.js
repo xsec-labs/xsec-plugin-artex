@@ -379,6 +379,9 @@ function parseTaskList(result) {
   const boundIds = new Set(listOf(result?.project_bindings).map((b) => String(b.artex_task_id)));
   return listOf(result?.active_tasks ?? result, "tasks").map((task) => normalizeTask(task, boundIds)).sort((a, b) => PHASE_ORDER[a.phase] - PHASE_ORDER[b.phase] || Number(b.id) - Number(a.id) || 0);
 }
+function pendingOf(result, taskId) {
+  return listOf(result?.pending, "pending", "items").filter((item) => String(item.task_id ?? item.task ?? "") === taskId);
+}
 function nextStep(task, pendingApprovals = 0) {
   if (pendingApprovals > 0) {
     return { tone: "warn", title: `有 ${pendingApprovals} 个操作在等人审批`, detail: "到 ARTEX 里放行或拒绝后，测试才会继续", action: "approvals", label: "查看" };
@@ -1773,19 +1776,9 @@ function mountProgress(ctx, host) {
   }
   void overview.reload();
   showView(VIEWS3.some((v) => v.id === state.progressView) ? state.progressView : "feed");
-  void loadPending();
-  async function loadPending() {
-    try {
-      const result = await ctx.api.callMCP("xsec.artex.intercept.list", { task_id: taskId, page: 1, size: 1, include_pending: true });
-      ctx.setPendingApprovals(pendingOf(result, taskId).length);
-    } catch (err) {
-      ctx.onStale(err);
-    }
-  }
   return {
     refresh({ full } = {}) {
       if (full) void overview.refresh();
-      void loadPending();
       view?.refresh(full);
     },
     dispose() {
@@ -1915,9 +1908,6 @@ function mountGraph(ctx, host, bar, taskId) {
   });
   void region.reload();
   return { refresh: (full) => full && region.refresh(), dispose: region.dispose };
-}
-function pendingOf(result, taskId) {
-  return listOf(result?.pending, "pending", "items").filter((item) => String(item.task_id ?? item.task ?? "") === taskId);
 }
 function mountApprovals(ctx, host, bar, taskId) {
   const pager = createPager({
@@ -2138,10 +2128,6 @@ function mountTaskPage(ctx, host, initial, { onBack, onBindingChanged }) {
   const taskCtx = {
     ...ctx,
     task: () => task,
-    setPendingApprovals(count) {
-      pending = count;
-      renderHead();
-    },
     showTab
   };
   function renderHead() {
@@ -2193,14 +2179,27 @@ function mountTaskPage(ctx, host, initial, { onBack, onBindingChanged }) {
     body.replaceChildren();
     tab = TABS.find((t) => t.id === id).mount(taskCtx, body);
   }
+  async function loadPending() {
+    try {
+      const result = await ctx.api.callMCP("xsec.artex.intercept.list", { task_id: initial.id, page: 1, size: 1, include_pending: true });
+      pending = pendingOf(result, initial.id).length;
+      renderHead();
+    } catch (err) {
+      ctx.onStale(err);
+    }
+  }
   showTab(TABS.some((t) => t.id === state.tab) ? state.tab : "progress", true);
+  void loadPending();
   return {
     taskId: initial.id,
     update(next) {
       task = next;
       renderHead();
     },
-    refresh: (options) => tab?.refresh?.(options),
+    refresh(options) {
+      void loadPending();
+      tab?.refresh?.(options);
+    },
     dispose: () => tab?.dispose?.()
   };
 }

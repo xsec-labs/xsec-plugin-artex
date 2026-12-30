@@ -65,6 +65,15 @@ const CASES = [
     await p.click("让 Agent 核验并出报告");
     await p.toast("没能写入");
   } },
+  { name: "切到别的页签再回来，等人审批的提示还在", async run(p) {
+    await p.row(0);
+    await p.until("审批提示", () => text(p.root.querySelector(".ax-step")).includes("等人审批"));
+    await p.tab("报告");
+    await p.tab("流量");
+    await p.until("离开任务页", () => !p.root.querySelector(".ax-step"));
+    await p.tab("任务");
+    await p.until("审批提示还在", () => text(p.root.querySelector(".ax-step")).includes("等人审批"));
+  } },
   { name: "复测要先确认，确认后只触发一次并回到详情", async run(p) {
     await p.tab("发现");
     await p.row(0);

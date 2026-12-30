@@ -2,7 +2,7 @@ import { mountAssets } from "./task-assets.js";
 import { openCreateTask } from "./create-task.js";
 import { button, clear, el, emptyState, iconButton, searchInput, statusBadge, subline, tabs, withBusy } from "./dom.js";
 import { SEVERITY, formatTime, lookup, relativeTime } from "./labels.js";
-import { nextStep, parseTaskList, verifyTaskPrompt } from "./model.js";
+import { nextStep, parseTaskList, pendingOf, verifyTaskPrompt } from "./model.js";
 import { createRegion } from "./region.js";
 import { mountTaskFindings } from "./task-findings.js";
 import { mountProgress } from "./task-progress.js";
@@ -160,10 +160,6 @@ function mountTaskPage(ctx, host, initial, { onBack, onBindingChanged }) {
   const taskCtx = {
     ...ctx,
     task: () => task,
-    setPendingApprovals(count) {
-      pending = count;
-      renderHead();
-    },
     showTab,
   };
 
@@ -216,7 +212,19 @@ function mountTaskPage(ctx, host, initial, { onBack, onBindingChanged }) {
     tab = TABS.find((t) => t.id === id).mount(taskCtx, body);
   }
 
+  // 等人审批时测试会停下，所以不管打开的是哪个标签，页头都要读待审批数。
+  async function loadPending() {
+    try {
+      const result = await ctx.api.callMCP("xsec.artex.intercept.list", { task_id: initial.id, page: 1, size: 1, include_pending: true });
+      pending = pendingOf(result, initial.id).length;
+      renderHead();
+    } catch (err) {
+      ctx.onStale(err);
+    }
+  }
+
   showTab(TABS.some((t) => t.id === state.tab) ? state.tab : "progress", true);
+  void loadPending();
 
   return {
     taskId: initial.id,
@@ -224,7 +232,10 @@ function mountTaskPage(ctx, host, initial, { onBack, onBindingChanged }) {
       task = next;
       renderHead();
     },
-    refresh: (options) => tab?.refresh?.(options),
+    refresh(options) {
+      void loadPending();
+      tab?.refresh?.(options);
+    },
     dispose: () => tab?.dispose?.(),
   };
 }
