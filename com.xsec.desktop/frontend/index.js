@@ -2679,6 +2679,10 @@ var styles = `${themeStyles}
 .ax-iconbtn:hover:not(:disabled) { background: var(--ui-hover); color: var(--ui-text); }
 
 .ax-input, .ax-select, .ax-textarea { width: 100%; min-height: 32px; padding: 5px 10px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); background: var(--ui-surface); color: var(--ui-text); }
+/* 系统下拉框在 WebKit 里不跟主题走（深色下是白底白字），所以箭头自己画。 */
+.ax-select { padding-right: 28px; appearance: none; -webkit-appearance: none; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: right 14px center, right 10px center; background-size: 4px 4px; background-repeat: no-repeat; text-overflow: ellipsis; cursor: pointer; }
+.ax-select option { background: var(--ui-surface); color: var(--ui-text); }
+.ax-input::-webkit-inner-spin-button { display: none; }
 .ax-textarea { display: block; padding: 7px 10px; line-height: 1.5; resize: vertical; }
 .ax-input::placeholder, .ax-textarea::placeholder { color: var(--ui-muted); opacity: 1; }
 .ax-input:focus-visible, .ax-select:focus-visible, .ax-textarea:focus-visible { border-color: var(--ui-focus); outline: 3px solid var(--ui-accent-soft); outline-offset: 0; }
@@ -2897,7 +2901,7 @@ var styles = `${themeStyles}
 .ax-pref + .ax-pref { border-top: 1px solid var(--ui-hairline); }
 .ax-pref .ax-muted { font-size: var(--ui-font-sm); }
 .ax-pref .is-short { width: 96px; }
-.ax-switch { position: relative; width: 36px; height: 20px; margin: 0; border-radius: 10px; background: var(--ui-muted); appearance: none; cursor: pointer; transition: background var(--ui-motion); }
+.ax-switch { -webkit-appearance: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: 10px; background: var(--ui-muted); appearance: none; cursor: pointer; transition: background var(--ui-motion); }
 .ax-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; transition: transform var(--ui-motion) var(--ui-ease); }
 .ax-switch:checked { background: var(--ui-accent-fill); }
 .ax-switch:checked::after { transform: translateX(16px); background: var(--ui-on-accent); }
