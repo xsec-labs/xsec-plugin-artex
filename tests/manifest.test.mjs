@@ -18,9 +18,17 @@ test("plugin.json declares 25 ARTEX MCP tools with zero intercept-decide interve
   }
 });
 
-test("credentialSlots declare admin password and bearer token with secrets.own.read", () => {
+test("frontendApi methods are strictly lowercase for Desktop webbridge compatibility", () => {
+  const methods = Object.keys(ext.frontendApi.methods);
+  assert.ok(methods.length > 0);
+  for (const name of methods) {
+    assert.match(name, /^[a-z][a-z0-9._-]{0,127}$/, `method ${name} must be lowercase`);
+  }
+});
+
+test("credentialSlots declare a single required credential slot with secrets.own.read", () => {
   assert.ok(ext.permissions["secrets.own.read"]);
   assert.ok(ext.permissions["secrets.own.write"]);
+  assert.deepEqual(Object.keys(ext.credentialSlots), ["artex-admin-password"]);
   assert.equal(ext.credentialSlots["artex-admin-password"].inject.name, "XSEC_ARTEX_ADMIN_PASSWORD");
-  assert.equal(ext.credentialSlots["artex-bearer-token"].inject.name, "XSEC_ARTEX_BEARER_TOKEN");
 });

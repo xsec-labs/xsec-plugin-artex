@@ -66,6 +66,9 @@ func (tc *TokenCache) Resolve(ctx context.Context, cfg AuthConfig) (string, erro
 	if cfg.Creds.AdminPassword == "" {
 		return "", errors.New("未配置 ARTEX 凭据：请在「设置 → 插件 → ARTEX 协同」配置管理员密码或 Bearer Token")
 	}
+	if isLikelyJWT(cfg.Creds.AdminPassword) {
+		return cfg.Creds.AdminPassword, nil
+	}
 	if tok, ok := tc.getValid(cfg.BaseURL); ok {
 		return tok, nil
 	}
@@ -140,6 +143,23 @@ func loginJWT(ctx context.Context, cfg AuthConfig) (string, time.Time, error) {
 		return "", time.Time{}, errors.New("ARTEX 登录响应缺少有效 token")
 	}
 	return out.Token, parseJWTExpiry(out.Token), nil
+}
+
+func isLikelyJWT(value string) bool {
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return false
+	}
+	headerRaw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return false
+	}
+	var hdr map[string]any
+	if err := json.Unmarshal(headerRaw, &hdr); err != nil {
+		return false
+	}
+	alg, ok := hdr["alg"].(string)
+	return ok && alg != ""
 }
 
 func parseJWTExpiry(token string) time.Time {

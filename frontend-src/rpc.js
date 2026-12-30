@@ -6,7 +6,6 @@ export const CONFIG_KEYS = {
 
 export const SECRET_SLOTS = {
   adminPassword: "artex-admin-password",
-  bearerToken: "artex-bearer-token",
 };
 
 export function createHostAPI(host) {
@@ -31,7 +30,7 @@ export function createHostAPI(host) {
     callMCP,
     insertComposer: (text) => callHost("host.workspace.composer.insert", { text }),
     setMaximized: (maximized) => callHost("host.workspace.panel.maximize", { maximized }),
-    getConfigMany: (keys) => callHost("host.config.getMany", { keys }),
+    getConfig: (key) => callHost("host.config.get", { key }),
     setConfig: (key, value) => callHost("host.config.set", { key, value }),
     getSecretStatus: (slots) => callHost("host.secrets.status", { slots }),
     setSecret: (slot, value) => callHost("host.secrets.set", { slot, value }),

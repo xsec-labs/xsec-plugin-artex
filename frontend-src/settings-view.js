@@ -12,26 +12,27 @@ export function mountSettingsView(root, api) {
     baseUrl: DEFAULT_BASE_URL,
     allowRemote: false,
     timeoutSeconds: DEFAULT_TIMEOUT,
-    slots: { [SECRET_SLOTS.adminPassword]: false, [SECRET_SLOTS.bearerToken]: false },
+    slots: { [SECRET_SLOTS.adminPassword]: false },
   };
 
   async function load() {
     state.error = "";
     render();
     try {
-      const [cfgRes, secRes] = await Promise.all([
-        api.getConfigMany([CONFIG_KEYS.baseUrl, CONFIG_KEYS.allowRemote, CONFIG_KEYS.timeoutSeconds]),
-        api.getSecretStatus([SECRET_SLOTS.adminPassword, SECRET_SLOTS.bearerToken]),
+      const [urlRes, remoteRes, timeoutRes, secRes] = await Promise.all([
+        api.getConfig(CONFIG_KEYS.baseUrl),
+        api.getConfig(CONFIG_KEYS.allowRemote),
+        api.getConfig(CONFIG_KEYS.timeoutSeconds),
+        api.getSecretStatus([SECRET_SLOTS.adminPassword]),
       ]);
-      const vals = cfgRes?.values || {};
-      if (typeof vals[CONFIG_KEYS.baseUrl] === "string" && vals[CONFIG_KEYS.baseUrl]) {
-        state.baseUrl = vals[CONFIG_KEYS.baseUrl];
+      if (urlRes?.found && typeof urlRes.value === "string" && urlRes.value) {
+        state.baseUrl = urlRes.value;
       }
-      if (typeof vals[CONFIG_KEYS.allowRemote] === "boolean") {
-        state.allowRemote = vals[CONFIG_KEYS.allowRemote];
+      if (remoteRes?.found && typeof remoteRes.value === "boolean") {
+        state.allowRemote = remoteRes.value;
       }
-      if (typeof vals[CONFIG_KEYS.timeoutSeconds] === "number") {
-        state.timeoutSeconds = vals[CONFIG_KEYS.timeoutSeconds];
+      if (timeoutRes?.found && typeof timeoutRes.value === "number") {
+        state.timeoutSeconds = timeoutRes.value;
       }
       for (const s of secRes?.slots || []) {
         state.slots[s.slot] = Boolean(s.configured);
@@ -143,9 +144,12 @@ export function mountSettingsView(root, api) {
       ]),
       el("div", { class: "ax-card" }, [
         el("div", { class: "ax-card-title", text: "ARTEX 鉴权凭据（系统密钥库）" }),
-        renderSecretRow("管理员密码（自动调用 /api/auth/login 换取 JWT）", SECRET_SLOTS.adminPassword, "输入 ARTEX 管理员密码"),
-        renderSecretRow("Bearer Token（可选，优先于管理员密码）", SECRET_SLOTS.bearerToken, "粘贴已签发的 JWT Token"),
-        el("div", { class: "ax-help", text: "凭据仅写入本机系统密钥库并以环境变量注入 Sidecar，界面不回显明文；变更后对下次 Sidecar 启动生效。" }),
+        renderSecretRow(
+          "ARTEX 管理员密码或 Bearer JWT Token",
+          SECRET_SLOTS.adminPassword,
+          "输入 ARTEX 管理员密码，或直接粘贴已签发的 JWT Token",
+        ),
+        el("div", { class: "ax-help", text: "支持直接填写管理员密码（自动调用 /api/auth/login 换取 JWT）或粘贴已有 JWT Token；凭据仅写入系统密钥库，界面不回显明文。" }),
       ]),
     ]);
     root.append(wrap);
