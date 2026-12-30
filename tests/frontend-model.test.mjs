@@ -99,27 +99,40 @@ test("only loopback addresses count as this machine", () => {
   assert.deepEqual(["127.0.0.1", "[::1]", "localhost", "127.0.0.1.example.com", "10.0.0.2"].map(isLoopback), [true, true, true, false, false]);
 });
 
-test("展开很多页后，刷新只取第一页和新的一页，不丢也不重复", async () => {
-  let rows = Array.from({ length: 16 }, (_, i) => ({ id: i }));
-  let asked = [];
-  const pager = createPager({
-    pageSize: 2,
-    fetchPage: async (index, size) => {
-      asked.push(index);
-      return { items: rows.slice(index * size, (index + 1) * size), total: rows.length };
-    },
-  });
-  await pager.load();
-  for (let page = 2; page <= 7; page += 1) {
-    pager.more();
-    asked = [];
+// 发现的原始行只有 finding_id，其他列表是 id，两种都要认得。
+for (const key of ["id", "finding_id"]) {
+  test(`展开很多页后，刷新只取第一页和新的一页，不丢也不重复（${key}）`, async () => {
+    const row = (value) => ({ [key]: value });
+    let rows = Array.from({ length: 16 }, (_, i) => row(`r${i}`));
+    let asked = [];
+    const pager = createPager({
+      pageSize: 2,
+      fetchPage: async (index, size) => {
+        asked.push(index);
+        return { items: rows.slice(index * size, (index + 1) * size), total: rows.length };
+      },
+    });
+    const refresh = async () => {
+      asked = [];
+      return pager.load();
+    };
     await pager.load();
-  }
-  assert.deepEqual(asked, [0, 6]);
-  asked = [];
-  rows = [{ id: "new" }, ...rows];
-  const { items, hasMore } = await pager.load();
-  assert.deepEqual(asked, [0]);
-  assert.deepEqual(items.map((r) => r.id), ["new", ...Array.from({ length: 14 }, (_, i) => i)]);
-  assert.equal(hasMore, true);
-});
+    for (let page = 2; page <= 7; page += 1) {
+      pager.more();
+      await refresh();
+    }
+    assert.deepEqual(asked, [0, 6]);
+    assert.equal((await refresh()).items.length, 14);
+
+    rows = [row("new"), ...rows];
+    const { items, hasMore } = await refresh();
+    assert.deepEqual(asked, [0]);
+    assert.deepEqual(items, rows.slice(0, 15));
+    assert.equal(hasMore, true);
+
+    rows = [row("a"), row("b"), row("c"), ...rows];
+    assert.deepEqual((await refresh()).items, rows.slice(0, 2), "新增超过一页时退回第一页，不留缺口");
+    pager.more();
+    assert.deepEqual((await refresh()).items, rows.slice(0, 4));
+  });
+}

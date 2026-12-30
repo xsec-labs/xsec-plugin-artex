@@ -708,11 +708,29 @@ function createRegion(host, { load, render, onStale = () => {
         onStale(err);
         return;
       }
-      if (reason !== failed) host.replaceChildren(errorState(err, () => run(false)));
+      if (reason !== failed) host.replaceChildren(errorState(err, () => start(false)));
       failed = reason;
     }
   }
-  return { reload: () => run(false), refresh: () => run(true), dispose: () => {
+  let running = null;
+  let queued = null;
+  function start(silent) {
+    const mine = run(silent).finally(() => {
+      if (running === mine) running = null;
+    });
+    running = mine;
+    return mine;
+  }
+  function refresh() {
+    if (!running) return start(true);
+    queued ??= (async () => {
+      while (running) await running;
+      queued = null;
+      if (!disposed) await start(true);
+    })();
+    return queued;
+  }
+  return { reload: () => start(false), refresh, dispose: () => {
     disposed = true;
   } };
 }
@@ -740,26 +758,27 @@ function createPager({ pageSize, fetchPage }) {
       const indexes = Array.from({ length: want }, (_, index) => index).filter((index) => all || index === 0 || index >= loaded);
       const results = await Promise.all(indexes.map((index) => fetchPage(index, pageSize)));
       const [first, ...rest] = results.map((r) => r.items);
-      const merged = all ? uniqueById([...first, ...rest.flat()]) : uniqueById([...first, ...items, ...rest.flat()]);
-      const lastCount = indexes[indexes.length - 1] === want - 1 ? results[results.length - 1].items.length : last;
+      const { total, extra } = results[0];
+      const known = new Set(items.map(rowKey));
+      const gap = !all && items.length > 0 && first.length > 0 && !first.some((row2) => known.has(rowKey(row2)));
+      if (gap && mine === epoch) pages = 1;
+      const merged = uniqueRows(gap ? first : all ? [...first, ...rest.flat()] : [...first, ...items, ...rest.flat()]);
+      const lastCount = gap ? first.length : indexes[indexes.length - 1] === want - 1 ? results[results.length - 1].items.length : last;
       if (mine === epoch) {
         items = merged;
-        loaded = want;
+        loaded = gap ? 1 : want;
         last = lastCount;
       }
-      const { total, extra } = results[0];
       return { items: merged, total, hasMore: Number.isFinite(total) ? merged.length < total && lastCount > 0 : lastCount >= pageSize, first: extra };
     }
   };
 }
-function uniqueById(rows) {
+var rowKey = (row2) => String(row2?.id || row2?.finding_id || JSON.stringify(row2));
+function uniqueRows(rows) {
   const seen = /* @__PURE__ */ new Set();
   return rows.filter((row2) => {
-    const id = row2?.id;
-    if (id === void 0 || id === null || id === "") return true;
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
+    const key = rowKey(row2);
+    return !seen.has(key) && seen.add(key);
   });
 }
 function moreButton(onMore, label = "加载更多") {

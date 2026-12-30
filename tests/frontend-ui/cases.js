@@ -131,6 +131,17 @@ const CASES = [
     await p.until("流量列表", () => p.root.querySelectorAll(".ax-row").length === 3);
     expect(status() === "已连接", "恢复后顶部应该是已连接");
   } },
+  { name: "响应比刷新间隔还慢时，内容照样显示出来", async run(p) {
+    await p.until("任务列表", () => p.root.querySelector(".ax-row"));
+    p.host.delay("xsec.artex.traffic.list", 150);
+    await p.tab("流量");
+    const timer = setInterval(() => p.root.querySelector(".ax-topbar .ax-iconbtn").click(), 40);
+    try {
+      await p.until("流量列表", () => p.root.querySelectorAll(".ax-row code.ax-method").length === 3);
+    } finally {
+      clearInterval(timer);
+    }
+  } },
   { name: "报告里的 HTML、链接和图片只当文字显示", opts: { report: "| 项 | 值 |\n| --- | --- |\n| a\\|b | **重** |\n\n<img src=x onerror=alert(1)> [点我](https://evil.example)\n\n2*3*4" }, async run(p) {
     await p.row(1);
     await p.tab("报告");

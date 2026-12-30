@@ -117,6 +117,7 @@ const RESP_BODY = '{"id":88213,"owner":"qa02","receiver":"李四","phone":"138**
 export function createFakeHost({ scenario = "normal", state, tasks, report = REPORT_MD } = {}) {
   const calls = [];
   const failures = new Map();
+  const delays = new Map();
   const taskList = tasks ?? (scenario === "empty" ? [] : structuredClone(TASKS));
   const bindings = scenario === "empty" || scenario === "unbound" ? [] : [{ artex_task_id: "12" }, { artex_task_id: "11" }];
   let viewState = state;
@@ -255,10 +256,12 @@ export function createFakeHost({ scenario = "normal", state, tasks, report = REP
     // method 传 "*" 时所有请求都失败，用来模拟 ARTEX 停掉。
     fail: (method, message) => failures.set(method, message),
     recover: (method) => failures.delete(method),
+    delay: (method, ms) => delays.set(method, ms),
     getState: () => viewState,
     setState: (value) => { viewState = structuredClone(value); },
     async request(method, params = {}) {
       calls.push({ method, params });
+      if (delays.has(method)) await new Promise((done) => setTimeout(done, delays.get(method)));
       const reason = blockedReason(method) || failures.get(method) || failures.get("*");
       if (reason) throw new Error(reason);
       const handler = handlers[method];
