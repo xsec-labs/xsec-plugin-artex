@@ -43,3 +43,5 @@ jobs:
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
+      - name: Walk through the panel in headless Chrome
+        run: node tests/frontend-ui/run.mjs

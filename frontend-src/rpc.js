@@ -4,9 +4,8 @@ export const CONFIG_KEYS = {
   timeoutSeconds: "artex.request_timeout_seconds",
 };
 
-export const SECRET_SLOTS = {
-  adminPassword: "artex-admin-password",
-};
+// 一个槽放管理员密码或 JWT，由侧车识别。Desktop 要求声明的每个槽都填好才启动侧车，所以不能拆成两个。
+export const CREDENTIAL_SLOT = "artex-admin-password";
 
 export function createHostAPI(host) {
   async function callHost(method, params = {}) {
@@ -28,8 +27,7 @@ export function createHostAPI(host) {
   return {
     callHost,
     callMCP,
-    insertComposer: (text) => callHost("host.workspace.composer.insert", { text }),
-    setMaximized: (maximized) => callHost("host.workspace.panel.maximize", { maximized }),
+    insertComposer: (text) => callHost("host.workspace.composer.insert", { kind: "text", text }),
     getConfig: (key) => callHost("host.config.get", { key }),
     setConfig: (key, value) => callHost("host.config.set", { key, value }),
     getSecretStatus: (slots) => callHost("host.secrets.status", { slots }),
