@@ -144,10 +144,11 @@ var styles = `${themeStyles}
 var CONFIG_KEYS = {
   baseUrl: "artex.base_url",
   allowRemote: "artex.allow_remote_endpoint",
-  timeoutSeconds: "artex.request_timeout_seconds",
-  authMode: "artex.auth_mode"
+  timeoutSeconds: "artex.request_timeout_seconds"
 };
-var CREDENTIAL_SLOT = "artex-credential";
+var SECRET_SLOTS = {
+  adminPassword: "artex-admin-password"
+};
 function createHostAPI(host) {
   async function callHost(method, params = {}) {
     console.debug("artex.rpc.request", { method });
@@ -168,7 +169,7 @@ function createHostAPI(host) {
     callMCP,
     insertComposer: (text) => callHost("host.workspace.composer.insert", { text }),
     setMaximized: (maximized) => callHost("host.workspace.panel.maximize", { maximized }),
-    getConfigMany: (keys) => callHost("host.config.getMany", { keys }),
+    getConfig: (key) => callHost("host.config.get", { key }),
     setConfig: (key, value) => callHost("host.config.set", { key, value }),
     getSecretStatus: (slots) => callHost("host.secrets.status", { slots }),
     setSecret: (slot, value) => callHost("host.secrets.set", { slot, value }),
@@ -284,10 +285,6 @@ function openDrawer(root, title, contentNode) {
 // frontend-src/settings-view.js
 var DEFAULT_BASE_URL = "http://127.0.0.1:8787";
 var DEFAULT_TIMEOUT = 30;
-var AUTH_MODES = {
-  password: { label: "管理员密码（自动登录并续期）", placeholder: "输入 ARTEX 管理员密码" },
-  bearer: { label: "Bearer Token（已签发的 JWT）", placeholder: "粘贴已签发的 JWT" }
-};
 function mountSettingsView(root, api) {
   const state = {
     loaded: false,
@@ -296,31 +293,30 @@ function mountSettingsView(root, api) {
     baseUrl: DEFAULT_BASE_URL,
     allowRemote: false,
     timeoutSeconds: DEFAULT_TIMEOUT,
-    authMode: "password",
-    credentialConfigured: false
+    slots: { [SECRET_SLOTS.adminPassword]: false }
   };
   async function load() {
     state.error = "";
     render();
     try {
-      const [cfgRes, secRes] = await Promise.all([
-        api.getConfigMany([CONFIG_KEYS.baseUrl, CONFIG_KEYS.allowRemote, CONFIG_KEYS.timeoutSeconds, CONFIG_KEYS.authMode]),
-        api.getSecretStatus([CREDENTIAL_SLOT])
+      const [urlRes, remoteRes, timeoutRes, secRes] = await Promise.all([
+        api.getConfig(CONFIG_KEYS.baseUrl),
+        api.getConfig(CONFIG_KEYS.allowRemote),
+        api.getConfig(CONFIG_KEYS.timeoutSeconds),
+        api.getSecretStatus([SECRET_SLOTS.adminPassword])
       ]);
-      const vals = cfgRes?.values || {};
-      if (typeof vals[CONFIG_KEYS.baseUrl] === "string" && vals[CONFIG_KEYS.baseUrl]) {
-        state.baseUrl = vals[CONFIG_KEYS.baseUrl];
+      if (urlRes?.found && typeof urlRes.value === "string" && urlRes.value) {
+        state.baseUrl = urlRes.value;
       }
-      if (typeof vals[CONFIG_KEYS.allowRemote] === "boolean") {
-        state.allowRemote = vals[CONFIG_KEYS.allowRemote];
+      if (remoteRes?.found && typeof remoteRes.value === "boolean") {
+        state.allowRemote = remoteRes.value;
       }
-      if (typeof vals[CONFIG_KEYS.timeoutSeconds] === "number") {
-        state.timeoutSeconds = vals[CONFIG_KEYS.timeoutSeconds];
+      if (timeoutRes?.found && typeof timeoutRes.value === "number") {
+        state.timeoutSeconds = timeoutRes.value;
       }
-      if (AUTH_MODES[vals[CONFIG_KEYS.authMode]]) {
-        state.authMode = vals[CONFIG_KEYS.authMode];
+      for (const s of secRes?.slots || []) {
+        state.slots[s.slot] = Boolean(s.configured);
       }
-      state.credentialConfigured = Boolean(secRes?.slots?.find((s) => s.slot === CREDENTIAL_SLOT)?.configured);
       state.loaded = true;
     } catch (err) {
       state.error = err instanceof Error ? err.message : String(err);
@@ -328,7 +324,6 @@ function mountSettingsView(root, api) {
     render();
   }
   async function saveConfig() {
-    let notice = "";
     state.saving = true;
     state.error = "";
     render();
@@ -336,76 +331,58 @@ function mountSettingsView(root, api) {
       await api.setConfig(CONFIG_KEYS.baseUrl, state.baseUrl.trim() || DEFAULT_BASE_URL);
       await api.setConfig(CONFIG_KEYS.allowRemote, Boolean(state.allowRemote));
       await api.setConfig(CONFIG_KEYS.timeoutSeconds, Number(state.timeoutSeconds) || DEFAULT_TIMEOUT);
-      notice = "ARTEX 连接配置已保存（对下一次请求立即生效）";
+      showToast(root, "ARTEX 连接配置已保存（对下一次请求立即生效）");
     } catch (err) {
       state.error = err instanceof Error ? err.message : String(err);
     } finally {
       state.saving = false;
       render();
-      if (notice) showToast(root, notice);
     }
   }
-  async function submitCredential(inputEl) {
+  async function submitSecret(slot, inputEl) {
     const val = inputEl.value.trim();
     if (!val) return;
-    let notice = "";
     state.saving = true;
     state.error = "";
     render();
     try {
-      await api.setConfig(CONFIG_KEYS.authMode, state.authMode);
-      await api.setSecret(CREDENTIAL_SLOT, val);
-      state.credentialConfigured = true;
-      notice = "凭据已写入系统密钥库";
+      await api.setSecret(slot, val);
+      inputEl.value = "";
+      state.slots[slot] = true;
+      showToast(root, "凭据已写入系统密钥库（重启或下一次 Sidecar 启动生效）");
     } catch (err) {
       state.error = err instanceof Error ? err.message : String(err);
     } finally {
       state.saving = false;
       render();
-      if (notice) showToast(root, notice);
     }
   }
-  async function clearCredential() {
-    let notice = "";
+  async function clearSecret(slot) {
     state.saving = true;
     state.error = "";
     render();
     try {
-      await api.deleteSecret(CREDENTIAL_SLOT);
-      state.credentialConfigured = false;
-      notice = "已清除 ARTEX 凭据";
+      await api.deleteSecret(slot);
+      state.slots[slot] = false;
+      showToast(root, "已清除该凭据槽");
     } catch (err) {
       state.error = err instanceof Error ? err.message : String(err);
     } finally {
       state.saving = false;
       render();
-      if (notice) showToast(root, notice);
     }
   }
-  function renderCredentialFields() {
-    const busy = !state.loaded || state.saving;
-    const input = el("input", { class: "ax-input", type: "password", placeholder: AUTH_MODES[state.authMode].placeholder, disabled: busy });
-    const mode = el("select", {
-      class: "ax-input",
-      disabled: busy,
-      onChange: (e) => {
-        state.authMode = e.target.value;
-        render();
-      }
-    }, Object.entries(AUTH_MODES).map(([value, { label }]) => el("option", { value, text: label })));
-    mode.value = state.authMode;
-    const configured = state.credentialConfigured;
-    return [
-      el("div", { class: "ax-field" }, [el("label", { text: "鉴权方式" }), mode]),
-      el("div", { class: "ax-field" }, [
-        el("label", {}, ["凭据 ", badge(configured ? "已配置" : "未配置", configured ? "ok" : "warn")]),
-        el("div", { style: "display:flex;gap:8px;align-items:center;" }, [
-          input,
-          el("button", { class: "ax-btn is-primary", text: "写入密钥库", disabled: busy, onClick: () => submitCredential(input) }),
-          el("button", { class: "ax-btn", text: "清除", disabled: busy || !configured, onClick: clearCredential })
-        ])
+  function renderSecretRow(label, slot, placeholder) {
+    const input = el("input", { class: "ax-input", type: "password", placeholder, disabled: !state.loaded || state.saving });
+    const configured = Boolean(state.slots[slot]);
+    return el("div", { class: "ax-field" }, [
+      el("label", {}, [label, " ", badge(configured ? "已配置" : "未配置", configured ? "ok" : "warn")]),
+      el("div", { style: "display:flex;gap:8px;align-items:center;" }, [
+        input,
+        el("button", { class: "ax-btn is-primary", text: "写入密钥库", disabled: !state.loaded || state.saving, onClick: () => submitSecret(slot, input) }),
+        el("button", { class: "ax-btn", text: "清除", disabled: !state.loaded || state.saving || !configured, onClick: () => clearSecret(slot) })
       ])
-    ];
+    ]);
   }
   function render() {
     clear(root);
@@ -458,8 +435,12 @@ function mountSettingsView(root, api) {
       ]),
       el("div", { class: "ax-card" }, [
         el("div", { class: "ax-card-title", text: "ARTEX 鉴权凭据（系统密钥库）" }),
-        ...renderCredentialFields(),
-        el("div", { class: "ax-help", text: "凭据只存进本机系统密钥库，界面不回显。改过凭据后如果提示需要重试，请在「插件」页对 ARTEX 协同点一次重试。" })
+        renderSecretRow(
+          "ARTEX 管理员密码或 Bearer JWT Token",
+          SECRET_SLOTS.adminPassword,
+          "输入 ARTEX 管理员密码，或直接粘贴已签发的 JWT Token"
+        ),
+        el("div", { class: "ax-help", text: "支持直接填写管理员密码（自动调用 /api/auth/login 换取 JWT）或粘贴已有 JWT Token；凭据仅写入系统密钥库，界面不回显明文。" })
       ])
     ]);
     root.append(wrap);

@@ -2,11 +2,11 @@ export const CONFIG_KEYS = {
   baseUrl: "artex.base_url",
   allowRemote: "artex.allow_remote_endpoint",
   timeoutSeconds: "artex.request_timeout_seconds",
-  authMode: "artex.auth_mode",
 };
 
-// Desktop starts the MCP server only when every declared slot is filled, so the password and the token share one.
-export const CREDENTIAL_SLOT = "artex-credential";
+export const SECRET_SLOTS = {
+  adminPassword: "artex-admin-password",
+};
 
 export function createHostAPI(host) {
   async function callHost(method, params = {}) {
@@ -30,7 +30,7 @@ export function createHostAPI(host) {
     callMCP,
     insertComposer: (text) => callHost("host.workspace.composer.insert", { text }),
     setMaximized: (maximized) => callHost("host.workspace.panel.maximize", { maximized }),
-    getConfigMany: (keys) => callHost("host.config.getMany", { keys }),
+    getConfig: (key) => callHost("host.config.get", { key }),
     setConfig: (key, value) => callHost("host.config.set", { key, value }),
     getSecretStatus: (slots) => callHost("host.secrets.status", { slots }),
     setSecret: (slot, value) => callHost("host.secrets.set", { slot, value }),

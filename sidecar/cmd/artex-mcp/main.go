@@ -43,12 +43,12 @@ func run() error {
 	}
 	defer store.Close()
 
-	secret := artexclient.SecretFromEnv()
-	fmt.Fprintf(os.Stderr, "artex_mcp.started mode=%s credentials_configured=%t\n", resolver.Mode(), secret != "")
+	creds := artexclient.CredentialsFromEnv()
+	fmt.Fprintf(os.Stderr, "artex_mcp.started mode=%s credentials_configured=%t\n", resolver.Mode(), creds.HasAny())
 	srv := tools.NewServer(tools.Config{
 		Store:    store,
 		Resolver: resolver,
-		Secret:   secret,
+		Creds:    creds,
 	})
 	return srv.Run(ctx, &mcpsdk.StdioTransport{})
 }

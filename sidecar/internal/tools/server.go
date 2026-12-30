@@ -15,7 +15,7 @@ import (
 
 const (
 	ServerName    = "xsec-artex-mcp"
-	ServerVersion = "0.1.2"
+	ServerVersion = "0.1.3"
 )
 
 type handlerFn func(ctx context.Context, call callContext, raw json.RawMessage) (any, error)
@@ -34,7 +34,7 @@ type callContext struct {
 type Server struct {
 	store    *bindstore.Store
 	resolver *hostctx.Resolver
-	secret   string
+	creds    artexclient.Credentials
 	tokens   *artexclient.TokenCache
 	handlers map[string]handlerFn
 	mcp      *mcpsdk.StdioServer
@@ -44,8 +44,7 @@ type Server struct {
 type Config struct {
 	Store    *bindstore.Store
 	Resolver *hostctx.Resolver
-	// Secret is the ARTEX password or token; the auth mode setting of each call says which.
-	Secret string
+	Creds    artexclient.Credentials
 }
 
 // NewServer registers all ARTEX MCP tools and returns the ready stdio server.
@@ -53,7 +52,7 @@ func NewServer(cfg Config) *Server {
 	s := &Server{
 		store:    cfg.Store,
 		resolver: cfg.Resolver,
-		secret:   cfg.Secret,
+		creds:    cfg.Creds,
 		tokens:   artexclient.NewTokenCache(),
 		handlers: make(map[string]handlerFn),
 	}
@@ -98,7 +97,7 @@ func (s *Server) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}
 	client, err := artexclient.New(artexclient.Options{
 		Policy:     resolved.Policy,
-		Creds:      artexclient.Credentials{Mode: resolved.AuthMode, Secret: s.secret},
+		Creds:      s.creds,
 		TokenCache: s.tokens,
 	})
 	if err != nil {

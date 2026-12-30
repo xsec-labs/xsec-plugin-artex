@@ -43,7 +43,7 @@ func TestManifestMatchesTheSidecar(t *testing.T) {
 	}
 	desktop := manifest.Extensions["com.xsec.desktop"]
 	for id, slot := range desktop.CredentialSlots {
-		if slot.Inject.Name != artexclient.EnvCredential {
+		if slot.Inject.Name != artexclient.EnvAdminPassword {
 			t.Errorf("slot %s is injected as %s, which the sidecar does not read", id, slot.Inject.Name)
 		}
 	}

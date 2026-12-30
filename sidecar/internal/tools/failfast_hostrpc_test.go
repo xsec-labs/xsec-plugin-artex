@@ -29,7 +29,7 @@ func TestFailFastAuthAndLoopbackGuard(t *testing.T) {
 	mcpSrv := NewServer(Config{
 		Store:    st,
 		Resolver: resolver,
-		Secret:   "wrong-password",
+		Creds:    artexclient.Credentials{AdminPassword: "wrong-password"},
 	})
 	clientT, serverT := sdk.NewInMemoryTransports()
 	go func() { _ = mcpSrv.Run(ctx, serverT) }()
@@ -80,7 +80,6 @@ func TestEmbeddedHostRPCResolution(t *testing.T) {
 					hostctx.ConfigKeyBaseURL:        artexSrv.URL,
 					hostctx.ConfigKeyAllowRemote:    false,
 					hostctx.ConfigKeyTimeoutSeconds: 20,
-					hostctx.ConfigKeyAuthMode:       "bearer",
 				}},
 			})
 		default:
@@ -104,7 +103,7 @@ func TestEmbeddedHostRPCResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve embedded failed: %v", err)
 	}
-	if resolved.Identity.ProjectID != "prj-embedded" || resolved.Policy.BaseURL != artexSrv.URL || resolved.AuthMode != artexclient.AuthBearer {
+	if resolved.Identity.ProjectID != "prj-embedded" || resolved.Policy.BaseURL != artexSrv.URL {
 		t.Fatalf("unexpected resolved call: %+v", resolved)
 	}
 }

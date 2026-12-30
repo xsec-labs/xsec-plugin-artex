@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/xsec-labs/xsec-plugin-artex/sidecar/internal/artexclient"
 	"github.com/xsec-labs/xsec-plugin-artex/sidecar/internal/bindstore"
 	"github.com/xsec-labs/xsec-plugin-artex/sidecar/internal/hostctx"
 )
@@ -255,7 +256,7 @@ func TestMCPAll25ToolsAndSecurityBoundaries(t *testing.T) {
 	mcpSrv := NewServer(Config{
 		Store:    st,
 		Resolver: resolver,
-		Secret:   "test-admin-pass-123",
+		Creds:    artexclient.Credentials{AdminPassword: "test-admin-pass-123"},
 	})
 	clientT, serverT := sdk.NewInMemoryTransports()
 	go func() { _ = mcpSrv.Run(ctx, serverT) }()

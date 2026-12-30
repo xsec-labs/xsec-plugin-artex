@@ -12,7 +12,6 @@ import (
 
 	"github.com/xsec-labs/xsec-plugins/sdk/go/hostsdk"
 
-	"github.com/xsec-labs/xsec-plugin-artex/sidecar/internal/artexclient"
 	"github.com/xsec-labs/xsec-plugin-artex/sidecar/internal/guard"
 )
 
@@ -21,12 +20,10 @@ const (
 	EnvStandaloneRemote  = "XSEC_ARTEX_ALLOW_REMOTE"
 	EnvStandaloneTimeout = "XSEC_ARTEX_TIMEOUT_SECONDS"
 	EnvStandaloneProject = "XSEC_ARTEX_PROJECT_ID"
-	EnvStandaloneAuth    = "XSEC_ARTEX_AUTH_MODE"
 
 	ConfigKeyBaseURL        = "artex.base_url"
 	ConfigKeyAllowRemote    = "artex.allow_remote_endpoint"
 	ConfigKeyTimeoutSeconds = "artex.request_timeout_seconds"
-	ConfigKeyAuthMode       = "artex.auth_mode"
 
 	hostCallTimeout = 15 * time.Second
 )
@@ -35,7 +32,6 @@ const (
 type ResolvedCall struct {
 	Identity hostsdk.Context
 	Policy   guard.Policy
-	AuthMode artexclient.AuthMode
 	Mode     string
 }
 
@@ -80,49 +76,35 @@ func (r *Resolver) Resolve(ctx context.Context, meta map[string]any, tool string
 	if err != nil {
 		return ResolvedCall{}, err
 	}
-	resolved, err := r.loadSettings(ctx, handle)
+	policy, err := r.loadPolicy(ctx, handle)
 	if err != nil {
 		return ResolvedCall{}, err
 	}
-	resolved.Identity, resolved.Mode = identity, "embedded"
-	return resolved, nil
+	return ResolvedCall{Identity: identity, Policy: policy, Mode: "embedded"}, nil
 }
 
-func (r *Resolver) loadSettings(ctx context.Context, handle string) (ResolvedCall, error) {
+func (r *Resolver) loadPolicy(ctx context.Context, handle string) (guard.Policy, error) {
 	var resp struct {
 		Values map[string]json.RawMessage `json:"values"`
 	}
-	keys := []string{ConfigKeyBaseURL, ConfigKeyAllowRemote, ConfigKeyTimeoutSeconds, ConfigKeyAuthMode}
+	keys := []string{ConfigKeyBaseURL, ConfigKeyAllowRemote, ConfigKeyTimeoutSeconds}
 	if err := r.host.Call(ctx, handle, "host.config.getMany", map[string]any{"keys": keys}, &resp); err != nil {
-		return ResolvedCall{}, err
+		return guard.Policy{}, err
 	}
 	var raw guard.Policy
-	var auth string
 	for key, target := range map[string]any{
 		ConfigKeyBaseURL: &raw.BaseURL, ConfigKeyAllowRemote: &raw.AllowRemote,
-		ConfigKeyTimeoutSeconds: &raw.TimeoutSeconds, ConfigKeyAuthMode: &auth,
+		ConfigKeyTimeoutSeconds: &raw.TimeoutSeconds,
 	} {
 		value, ok := resp.Values[key]
 		if !ok {
 			continue
 		}
 		if err := json.Unmarshal(value, target); err != nil {
-			return ResolvedCall{}, fmt.Errorf("配置 %s 格式无效: %w", key, err)
+			return guard.Policy{}, fmt.Errorf("配置 %s 格式无效: %w", key, err)
 		}
 	}
-	return settings(raw, auth)
-}
-
-func settings(raw guard.Policy, auth string) (ResolvedCall, error) {
-	policy, err := guard.Normalize(raw)
-	if err != nil {
-		return ResolvedCall{}, err
-	}
-	mode, err := artexclient.ParseAuthMode(auth)
-	if err != nil {
-		return ResolvedCall{}, err
-	}
-	return ResolvedCall{Policy: policy, AuthMode: mode}, nil
+	return guard.Normalize(raw)
 }
 
 func resolveStandalone() (ResolvedCall, error) {
@@ -141,7 +123,7 @@ func resolveStandalone() (ResolvedCall, error) {
 		}
 		raw.TimeoutSeconds = sec
 	}
-	resolved, err := settings(raw, strings.TrimSpace(os.Getenv(EnvStandaloneAuth)))
+	policy, err := guard.Normalize(raw)
 	if err != nil {
 		return ResolvedCall{}, err
 	}
@@ -149,7 +131,9 @@ func resolveStandalone() (ResolvedCall, error) {
 	if projectID == "" {
 		projectID = "standalone"
 	}
-	resolved.Identity = hostsdk.Context{PluginID: "com.xsec.artex", ProjectID: projectID, Role: "parent"}
-	resolved.Mode = "standalone"
-	return resolved, nil
+	return ResolvedCall{
+		Identity: hostsdk.Context{PluginID: "com.xsec.artex", ProjectID: projectID, Role: "parent"},
+		Policy:   policy,
+		Mode:     "standalone",
+	}, nil
 }

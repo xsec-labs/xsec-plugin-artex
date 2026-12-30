@@ -3,35 +3,31 @@ package artexclient
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
-// The same secret is a password to log in with or a token to send as it is, depending on the mode only.
-func TestResolveFollowsTheAuthMode(t *testing.T) {
-	logins := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		logins++
-		_, _ = w.Write([]byte(`{"token":"issued"}`))
-	}))
-	defer srv.Close()
-	for _, tc := range []struct {
-		setting, want string
-		logins        int
-	}{{"", "issued", 1}, {"password", "issued", 1}, {"bearer", "secret", 0}} {
-		logins = 0
-		mode, err := ParseAuthMode(tc.setting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := NewTokenCache().Resolve(context.Background(), AuthConfig{
-			HTTP: srv.Client(), BaseURL: srv.URL, Creds: Credentials{Mode: mode, Secret: "secret"},
-		})
-		if err != nil || got != tc.want || logins != tc.logins {
-			t.Errorf("mode %q: token %q after %d logins, err %v; want %q after %d", tc.setting, got, logins, err, tc.want, tc.logins)
-		}
+func TestResolveAcceptsJWTInAdminPasswordSlot(t *testing.T) {
+	t.Parallel()
+	const sampleJWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJBUlRFWCIsImV4cCI6NDEwMjQ0NDgwMH0.sig"
+	tc := NewTokenCache()
+	tok, err := tc.Resolve(context.Background(), AuthConfig{
+		HTTP:    &http.Client{},
+		BaseURL: "http://127.0.0.1:8787",
+		Creds:   Credentials{AdminPassword: sampleJWT},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error for JWT in AdminPassword slot: %v", err)
 	}
-	if _, err := ParseAuthMode("jwt"); err == nil {
-		t.Error("an unknown auth mode was accepted")
+	if tok != sampleJWT {
+		t.Fatalf("got token %q, want %q", tok, sampleJWT)
+	}
+}
+
+func TestIsLikelyJWTRejectsPlainPasswords(t *testing.T) {
+	t.Parallel()
+	for _, pw := range []string{"admin123", "my.pass.word", "a.b", ""} {
+		if isLikelyJWT(pw) {
+			t.Fatalf("plain password %q misclassified as JWT", pw)
+		}
 	}
 }
