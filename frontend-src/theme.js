@@ -36,6 +36,8 @@ export const themeStyles = `
   --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --ui-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   --ui-ease: cubic-bezier(.2, 0, 0, 1);
+  --ui-motion: var(--xsec-motion-state, 120ms);
+  --ui-motion-panel: var(--xsec-motion-panel, 200ms);
   --ui-accent-soft: var(--ui-hover);
   --ui-accent-hover: var(--ui-accent-fill);
   --ui-danger-soft: var(--ui-subtle);
@@ -64,4 +66,8 @@ html, body, [data-xsec-plugin-root] { min-width: 0; min-height: 100%; margin: 0;
 button, textarea, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
 * { scrollbar-width: thin; scrollbar-color: var(--ui-scrollbar) transparent; }
+@media (prefers-reduced-motion: reduce) {
+  :root { --ui-motion: 0ms; --ui-motion-panel: 0ms; }
+  *, *::before, *::after { animation-duration: 0ms !important; animation-iteration-count: 1 !important; }
+}
 `;

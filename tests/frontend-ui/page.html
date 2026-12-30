@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARTEX 协同界面检查</title>
+</head>
+<body>
+  <script type="module">
+    // ?run 跑全部用例；?preview 只挂载界面，供人在浏览器里看（可加 &scenario=offline、&mode=dark、&kind=settings-page）。
+    const query = new URLSearchParams(location.search);
+    if (query.has("run")) {
+      const { runAll } = await import("/cases.js");
+      const body = await runAll().then(JSON.stringify, (err) => JSON.stringify([{ name: "启动", ok: false, error: String(err) }]));
+      await fetch("/result", { method: "POST", body });
+    } else if (query.has("preview")) {
+      const { createFakeHost, HOST_TOKENS } = await import("/fake-host.js");
+      const { activate } = await import("/frontend.js");
+      for (const [name, value] of Object.entries(HOST_TOKENS[query.get("mode") ?? "light"])) document.documentElement.style.setProperty(`--xsec-${name}`, value);
+      const root = document.body.appendChild(document.createElement("main"));
+      root.setAttribute("data-xsec-plugin-root", "");
+      await (await activate(createFakeHost({ scenario: query.get("scenario") ?? "normal" }))).mount(root, { kind: query.get("kind") ?? "workspace-tool" });
+    }
+  </script>
+</body>
+</html>

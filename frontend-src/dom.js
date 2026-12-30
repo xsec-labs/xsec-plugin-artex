@@ -1,3 +1,5 @@
+import { icon } from "./icons.js";
+
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -6,85 +8,131 @@ export function el(tag, attrs = {}, children = []) {
     else if (k === "text") node.textContent = String(v);
     else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === "checked" || k === "disabled" || k === "value") node[k] = v;
-    else node.setAttribute(k, String(v));
+    else node.setAttribute(k, v === true ? "" : String(v));
   }
+  append(node, children);
+  return node;
+}
+
+export function append(node, children) {
   for (const child of Array.isArray(children) ? children : [children]) {
-    if (child === null || child === undefined || child === false) continue;
-    node.append(typeof child === "string" ? document.createTextNode(child) : child);
+    if (child === null || child === undefined || child === false || child === "") continue;
+    if (Array.isArray(child)) append(node, child);
+    else node.append(child);
   }
   return node;
 }
 
 export function clear(node) {
-  while (node.firstChild) node.removeChild(node.firstChild);
+  node.replaceChildren();
 }
 
-export function asList(val) {
-  return Array.isArray(val) ? val : [];
-}
-
-export function badge(text, tone = "") {
-  return el("span", { class: tone ? `ax-badge is-${tone}` : "ax-badge", text });
+export function badge(label, tone = "") {
+  return el("span", { class: tone ? `ax-badge is-${tone}` : "ax-badge", text: label });
 }
 
 export function statusBadge(status) {
-  const s = String(status || "unknown").toLowerCase();
-  if (["done", "completed", "fixed", "allowed", "ok", "closed"].includes(s)) return badge(status, "ok");
-  if (["running", "exploring", "active", "open", "pending", "ask"].includes(s)) return badge(status, "accent");
-  if (["paused", "queued", "inconclusive", "timeout"].includes(s)) return badge(status, "warn");
-  if (["failed", "denied", "error", "blocked", "reproduced"].includes(s)) return badge(status, "err");
-  return badge(status || "—");
+  return badge(status.label, status.tone);
 }
 
-export function severityBadge(sev) {
-  const s = String(sev || "").toLowerCase();
-  if (["critical", "high", "严重", "高"].includes(s)) return badge(sev, "err");
-  if (["medium", "中"].includes(s)) return badge(sev, "warn");
-  if (["low", "低"].includes(s)) return badge(sev, "accent");
-  return badge(sev || "info");
+export function button(label, onClick, { variant = "", iconName = "", disabled = false, type = "button" } = {}) {
+  return el("button", { class: `ax-btn ${variant && `is-${variant}`}`.trim(), type, disabled, onClick }, [iconName && icon(iconName, 15), label]);
 }
 
-export function showToast(root, message) {
-  const existing = root.querySelector(".ax-toast");
-  if (existing) existing.remove();
-  const node = el("div", { class: "ax-toast", text: message });
-  root.append(node);
-  setTimeout(() => node.remove(), 2600);
+export function iconButton(name, label, onClick, extra = {}) {
+  return el("button", { class: "ax-iconbtn", type: "button", "aria-label": label, title: label, onClick, ...extra }, [icon(name)]);
 }
 
-export function renderErrorBox(message, onRetry) {
-  return el("div", { class: "ax-error" }, [
-    el("span", { text: message }),
-    onRetry ? el("button", { class: "ax-btn", text: "重试", onClick: onRetry }) : null,
-  ]);
+// 列表行的第二行：每一项各占一个元素，之间才有间距。
+export function subline(items) {
+  return el("span", { class: "ax-row-sub" }, items.filter(Boolean).map((item) => (typeof item === "string" ? el("span", { text: item }) : item)));
 }
 
-export function renderEmpty(text) {
-  return el("div", { class: "ax-empty", text });
+// 整条重画工具栏时，把焦点放回同名的控件上，键盘操作不会中断。
+export function redraw(host, children) {
+  const active = document.activeElement;
+  const label = host.contains(active) ? active.getAttribute("aria-label") : null;
+  host.replaceChildren(...append(document.createDocumentFragment(), children).childNodes);
+  if (label) [...host.querySelectorAll("[aria-label]")].find((node) => node.getAttribute("aria-label") === label)?.focus();
 }
 
-export function safeJsonText(value) {
-  if (typeof value === "string") return value;
+// 执行一次写操作：期间按钮不可再点，完成或失败后恢复。
+export async function withBusy(control, work) {
+  if (control.disabled) return;
+  control.disabled = true;
+  control.setAttribute("aria-busy", "true");
   try {
-    return JSON.stringify(value ?? {}, null, 2);
-  } catch {
-    return String(value);
+    await work();
+  } finally {
+    control.disabled = false;
+    control.removeAttribute("aria-busy");
   }
 }
 
-export function openDrawer(root, title, contentNode) {
-  const close = () => {
-    backdrop.remove();
-    drawer.remove();
-  };
-  const backdrop = el("div", { class: "ax-backdrop", onClick: close });
-  const drawer = el("div", { class: "ax-drawer" }, [
-    el("div", { class: "ax-toolbar" }, [
-      el("strong", { text: title, style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" }),
-      el("button", { class: "ax-btn is-ghost", text: "关闭", onClick: close }),
-    ]),
-    el("div", { class: "ax-scroll" }, [contentNode]),
-  ]);
-  root.append(backdrop, drawer);
-  return close;
+// 页签（role=tablist）：方向键移动，选中项由调用方保存。
+export function tabs(items, active, onSelect, { label, className = "ax-tabs" }) {
+  const list = el("div", { class: className, role: "tablist", "aria-label": label });
+  items.forEach((item) => {
+    list.append(el("button", {
+      type: "button", role: "tab", class: "ax-tab", "data-id": item.id, "aria-selected": String(item.id === active),
+      tabindex: item.id === active ? "0" : "-1", onClick: () => onSelect(item.id),
+    }, [item.label, item.count ? el("span", { class: "ax-tab-count", text: item.count }) : null]));
+  });
+  list.addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const index = items.findIndex((item) => item.id === event.target.dataset?.id);
+    const next = items[(index + step + items.length) % items.length];
+    onSelect(next.id);
+    // 选中后页签条可能整条重画，焦点要落到新画出来的那一个上。
+    list.ownerDocument.querySelector(`[role="tablist"][aria-label="${label}"] [data-id="${next.id}"]`)?.focus();
+  });
+  return list;
+}
+
+export function select(options, value, onChange, { label }) {
+  const node = el("select", { class: "ax-select", "aria-label": label, onChange: () => onChange(node.value) },
+    options.map((o) => el("option", { value: o.value, text: o.label })));
+  node.value = value;
+  return node;
+}
+
+export function searchInput(value, onSearch, { label }) {
+  const input = el("input", {
+    class: "ax-input", type: "search", value, placeholder: label, "aria-label": label,
+    onKeydown: (event) => { if (event.key === "Enter" && !event.isComposing) onSearch(input.value.trim()); },
+    // 点输入框里的清除按钮时，WebKit 和 Chromium 发 search 事件。
+    onSearch: () => { if (input.value === "") onSearch(""); },
+  });
+  return el("div", { class: "ax-search" }, [icon("search", 15), input]);
+}
+
+export function emptyState(title, { detail = "", action = null } = {}) {
+  return el("div", { class: "ax-empty" }, [el("div", { class: "ax-empty-title", text: title }), detail && el("div", { text: detail }), action]);
+}
+
+export function skeleton(rows = 4) {
+  return el("div", { class: "ax-skeleton", role: "status", "aria-label": "正在加载" }, Array.from({ length: rows }, () => el("div")));
+}
+
+export function disclosure(title, children, { open = false, onToggle } = {}) {
+  const node = el("details", { class: "ax-disclosure", open }, [el("summary", {}, [icon("chevron", 14), title]), el("div", { class: "ax-disclosure-body" }, children)]);
+  if (onToggle) node.addEventListener("toggle", () => onToggle(node.open));
+  return node;
+}
+
+export function section(title, children, trailing = null) {
+  return el("section", { class: "ax-section" }, [el("div", { class: "ax-section-head" }, [el("h3", { text: title }), trailing]), children]);
+}
+
+export function codeBlock(text) {
+  return el("pre", { class: "ax-pre", text, tabindex: "0" });
+}
+
+export function showToast(root, message, tone = "") {
+  root.querySelector(".ax-toast")?.remove();
+  const node = el("div", { class: tone ? `ax-toast is-${tone}` : "ax-toast", role: tone === "danger" ? "alert" : "status", text: message });
+  root.append(node);
+  setTimeout(() => node.remove(), tone === "danger" ? 8000 : 3500);
 }
