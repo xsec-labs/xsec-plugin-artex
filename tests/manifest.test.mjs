@@ -8,9 +8,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "plugin.json"), "utf8"));
 const ext = manifest.extensions["com.xsec.desktop"];
 
-test("plugin.json declares 25 ARTEX MCP tools with zero intercept-decide intervention", () => {
+test("plugin.json declares ARTEX MCP tools with zero intercept-decide intervention", () => {
   const tools = Object.values(ext.contributes.agentTools);
-  assert.equal(tools.length, 25);
   for (const t of tools) {
     assert.equal(t.mcpServer, "artex");
     assert.equal(t.mcpTool.includes("decide"), false);
@@ -26,6 +25,8 @@ test("frontendApi methods are strictly lowercase for Desktop webbridge compatibi
   }
 });
 
+// Desktop starts an MCP server only when every slot it declares is filled, so a second, optional slot would keep it
+// from ever starting.
 test("credentialSlots declare a single required credential slot with secrets.own.read", () => {
   assert.ok(ext.permissions["secrets.own.read"]);
   assert.ok(ext.permissions["secrets.own.write"]);

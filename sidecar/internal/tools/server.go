@@ -15,7 +15,7 @@ import (
 
 const (
 	ServerName    = "xsec-artex-mcp"
-	ServerVersion = "0.1.2"
+	ServerVersion = "0.1.3"
 )
 
 type handlerFn func(ctx context.Context, call callContext, raw json.RawMessage) (any, error)
@@ -156,9 +156,15 @@ func objSchema(props map[string]any, required ...string) map[string]any {
 	return out
 }
 
-func strProp(desc string) map[string]any  { return map[string]any{"type": "string", "description": desc} }
-func intProp(desc string) map[string]any  { return map[string]any{"type": "integer", "description": desc} }
-func boolProp(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
+func strProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+func intProp(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}
+func boolProp(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
 func strArrProp(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
