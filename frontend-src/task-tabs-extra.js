@@ -64,12 +64,19 @@ export async function renderAssetsTab(ctx, hostEl, taskId) {
   await load();
 }
 
+function formatAssetValue(a) {
+  if (a.url) return a.method ? `${a.method} ${a.url}` : a.url;
+  if (a.domain) return a.port ? `${a.domain}:${a.port}` : a.domain;
+  if (a.ip) return a.port ? `${a.ip}:${a.port}` : a.ip;
+  return a.app_name || a.service_name || a.root_domain || safeJsonText(a);
+}
+
 function buildAssetsTable(items) {
   const rows = items.map((a) => el("tr", {}, [
     el("td", { text: String(a.id ?? "—") }),
     el("td", {}, [badge(a.type || "asset")]),
-    el("td", { text: a.value || a.name || a.url || safeJsonText(a) }),
-    el("td", { text: a.source || "—" }),
+    el("td", { text: formatAssetValue(a) }),
+    el("td", { text: a.task_source_summary || a.task_source || "—" }),
   ]));
   return el("table", { class: "ax-table" }, [
     el("thead", {}, [el("tr", {}, ["ID", "类型", "资产值", "来源"].map((h) => el("th", { text: h })))]),
@@ -115,10 +122,10 @@ export async function renderInterceptTab(ctx, hostEl, taskId) {
   } else {
     const trs = rows.map((r) => el("tr", {}, [
       el("td", { text: `#${r.id}` }),
-      el("td", { text: r.tool || r.tool_name || "—" }),
-      el("td", {}, [statusBadge(r.status || r.action)]),
+      el("td", { text: r.tool_name || "—" }),
+      el("td", {}, [statusBadge(r.status)]),
       el("td", {}, [badge(r.decision_source || "rule")]),
-      el("td", { text: r.summary || r.reason || "—" }),
+      el("td", { text: r.reason || "—" }),
       el("td", {}, [
         el("button", { class: "ax-btn", text: "查看审计详情", onClick: () => openInterceptDetail(ctx, r.id, r.conversation_id) }),
       ]),

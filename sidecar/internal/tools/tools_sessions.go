@@ -55,7 +55,7 @@ func (s *Server) sessionDefs() []toolDef {
 				Description: "读取 ARTEX 全局对话列表，可选包含可用 Agent 目录与 @mention 检索结果",
 				InputSchema: objSchema(map[string]any{
 					"include_agents": boolProp("是否同时返回可用对话 Agent 列表"),
-					"mention_kind":   strProp("可选 @mention 检索类型（如 task / finding / asset）"),
+					"mention_kind":   strProp("可选 @mention 检索类型（finding / company / asset）"),
 					"mention_query":  strProp("可选 @mention 搜索关键词"),
 				}),
 			},
@@ -81,7 +81,7 @@ func (s *Server) sessionDefs() []toolDef {
 				Description: "向 ARTEX 全局对话发送消息（可按需创建新对话，支持通过 @mention 关联任务）",
 				InputSchema: objSchema(map[string]any{
 					"conversation_id": intProp("已有全局对话 ID；省略或 0 时需提供 agent_key 新建对话"),
-					"agent_key":       strProp("新建对话时的 Agent key（如 chat / main）"),
+					"agent_key":       strProp("新建对话时的 Agent key（如 auto / pentest / reporter / retester）"),
 					"title":           strProp("新建对话时的可选标题"),
 					"llm_profile_id":  intProp("新建对话时的可选 LLM profile ID"),
 					"message":         strProp("发送的消息内容"),

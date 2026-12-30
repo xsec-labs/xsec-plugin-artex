@@ -87,12 +87,12 @@ func (a *artexContractServer) registerProtectedRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /api/companies", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, []any{}) })
 	mux.HandleFunc("GET /api/task-categories", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"categories": []any{}}) })
-	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"findings": 1}) })
+	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"findings_confirmed": 1, "assets": 4, "engine_mode": "idle"}) })
 	mux.HandleFunc("GET /api/tasks/{id}/goals", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"goals": []any{}}) })
 	mux.HandleFunc("GET /api/tasks/{id}/constraints", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"constraints": []any{}}) })
 	mux.HandleFunc("GET /api/tasks/{id}/scope", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"scope": []any{}}) })
 	mux.HandleFunc("GET /api/tasks/{id}/intercept-rules", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"rules": []any{}}) })
-	mux.HandleFunc("GET /api/exploration/tokens", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"total": map[string]any{"input": 100}}) })
+	mux.HandleFunc("GET /api/exploration/tokens", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"total": map[string]any{"input_tokens": 100, "output_tokens": 40}}) })
 	mux.HandleFunc("GET /api/llm/records/by-model", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"models": []any{}}) })
 	mux.HandleFunc("GET /api/exploration/main-sessions", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"sessions": []any{}, "current": 0}) })
 	mux.HandleFunc("GET /api/tasks/{id}/chat/status", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"running": false}) })
@@ -134,10 +134,14 @@ func (a *artexContractServer) registerGraphAndEvidenceRoutes(mux *http.ServeMux)
 	})
 	mux.HandleFunc("GET /api/exploration/findings/{id}/traffic", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"bindings": []any{}}) })
 	mux.HandleFunc("GET /api/exploration/findings/{id}/traffic/{bid}", func(w http.ResponseWriter, _ *http.Request) {
-		writeTestJSON(w, 200, map[string]any{"binding_id": "b1", "req_head": "GET /api/order/1 HTTP/1.1"})
+		writeTestJSON(w, 200, map[string]any{
+			"binding": map[string]any{"id": "b1", "snapshot": map[string]any{"req_head": "GET /api/order/1 HTTP/1.1", "resp_head": "HTTP/1.1 200 OK"}},
+			"request": map[string]any{"content": "", "total": 0, "truncated": false},
+			"response": map[string]any{"content": "{\"order\":1}", "total": 11, "truncated": false},
+		})
 	})
 	mux.HandleFunc("GET /api/exploration/findings/{id}/traffic/{bid}/body", func(w http.ResponseWriter, _ *http.Request) {
-		writeTestJSON(w, 200, map[string]any{"text": "{\"order\":1}", "eof": true})
+		writeTestJSON(w, 200, map[string]any{"content": "{\"order\":1}", "offset": 0, "total": 11, "next_offset": 11, "truncated": false, "binary": false})
 	})
 	mux.HandleFunc("GET /api/assets", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"assets": []any{}, "total": 0}) })
 	mux.HandleFunc("GET /api/assets/counts", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"subdomain": 2}) })
@@ -150,7 +154,7 @@ func (a *artexContractServer) registerGraphAndEvidenceRoutes(mux *http.ServeMux)
 	mux.HandleFunc("GET /api/intercept/history/{id}", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"id": 1, "action": "ask"}) })
 	mux.HandleFunc("GET /api/intercept/history/{id}/execution", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"steps": []any{}}) })
 	mux.HandleFunc("GET /api/conversations", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"conversations": []any{}}) })
-	mux.HandleFunc("POST /api/conversations", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"id": 55, "agent_key": "chat"}) })
+	mux.HandleFunc("POST /api/conversations", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"id": 55, "agent_key": "auto"}) })
 	mux.HandleFunc("GET /api/conversations/{id}/messages", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"items": []any{}, "cursor": 1}) })
 	mux.HandleFunc("POST /api/conversations/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Message string `json:"message"` }

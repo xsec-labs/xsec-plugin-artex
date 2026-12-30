@@ -473,8 +473,8 @@ function renderExplorationGraph(graphData, onSelectNode) {
   const height = Math.max(360, maxRows * ROW_GAP + 60);
   const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}` });
   for (const edge of edges) {
-    const src = positions.get(String(edge.from ?? edge.source ?? edge.from_id ?? ""));
-    const dst = positions.get(String(edge.to ?? edge.target ?? edge.to_id ?? ""));
+    const src = positions.get(String(edge.src ?? edge.from ?? edge.source ?? ""));
+    const dst = positions.get(String(edge.dst ?? edge.to ?? edge.target ?? ""));
     if (!src || !dst) continue;
     svg.append(svgEl("line", {
       x1: src.x + NODE_W,
@@ -491,10 +491,10 @@ function renderExplorationGraph(graphData, onSelectNode) {
   return el("div", { class: "ax-svg-box" }, [svg]);
 }
 function groupByKind(nodes) {
-  const order = ["goal", "intent", "fact", "finding", "hint"];
+  const order = ["task", "begin", "goal", "intent", "fact", "finding", "hint", "digest"];
   const map = /* @__PURE__ */ new Map();
   for (const n of nodes) {
-    const k = String(n.kind || "other").toLowerCase();
+    const k = String(n.type || n.kind || "other").toLowerCase();
     if (!map.has(k)) map.set(k, []);
     map.get(k).push(n);
   }
@@ -503,9 +503,10 @@ function groupByKind(nodes) {
 }
 function buildGraphNodeGroup(pos, onSelectNode) {
   const { x, y, node } = pos;
+  const kind = node.type || node.kind || "node";
   const g = svgEl("g", { style: "cursor:pointer;" });
   g.addEventListener("click", () => onSelectNode(node));
-  const stroke = nodeStroke(node.kind);
+  const stroke = nodeStroke(kind);
   g.append(svgEl("rect", {
     x,
     y,
@@ -519,7 +520,7 @@ function buildGraphNodeGroup(pos, onSelectNode) {
   const title = svgEl("text", { x: x + 10, y: y + 17, fill: "var(--ui-text)", "font-size": "12", "font-weight": "600" });
   title.textContent = truncateText(nodeLabel(node), 20);
   const sub = svgEl("text", { x: x + 10, y: y + 33, fill: "var(--ui-muted)", "font-size": "10" });
-  sub.textContent = `${node.kind || "node"} · ${node.state || "—"}`;
+  sub.textContent = `${kind} · ${node.state || "—"}`;
   g.append(title, sub);
   return g;
 }
@@ -539,8 +540,8 @@ function renderCoverageGraph(graphData, onSelectAsset) {
   });
   const svg = svgEl("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}` });
   for (const edge of edges) {
-    const a = coords.get(String(edge.source || edge.from || ""));
-    const b = coords.get(String(edge.target || edge.to || ""));
+    const a = coords.get(String(edge.src || edge.source || edge.from || ""));
+    const b = coords.get(String(edge.dst || edge.target || edge.to || ""));
     if (!a || !b) continue;
     svg.append(svgEl("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: "var(--ui-hairline)", "stroke-width": "1.2" }));
   }
@@ -568,7 +569,7 @@ function nodeStroke(kind) {
   return "var(--ui-border)";
 }
 function nodeLabel(node) {
-  return node.summary || node.title || node.text || node.data?.summary || node.data?.name || `#${node.id}`;
+  return node.payload || node.summary || node.title || node.text || `#${node.id}`;
 }
 function truncateText(text, max) {
   const s = String(text || "");
@@ -580,8 +581,16 @@ function openTrafficDrawer(ctx, spec) {
   const container = el("div");
   const title = spec.source === "proxy" ? `代理流量详情 #${spec.exchangeId}` : `漏洞证据流量 #${spec.findingId} / ${spec.bindingId}`;
   openDrawer(ctx.root, title, container);
-  const state = { loading: true, error: "", data: null, reqBody: "", respBody: "" };
-  async function load(bodySide = "") {
+  const state = {
+    loading: true,
+    error: "",
+    data: null,
+    reqBody: "",
+    respBody: "",
+    reqOffset: 0,
+    respOffset: 0
+  };
+  async function load(bodySide = "", offset = 0) {
     state.loading = true;
     state.error = "";
     render();
@@ -592,12 +601,24 @@ function openTrafficDrawer(ctx, spec) {
         binding_id: String(spec.bindingId),
         context_task_id: spec.contextTaskId ? String(spec.contextTaskId) : void 0,
         body_side: bodySide || void 0,
-        body_offset: 0
+        body_offset: offset
       };
       const res = await ctx.api.callMCP("xsec.artex.traffic.detail", params);
       state.data = res;
-      if (bodySide === "request" && res?.body) state.reqBody = formatBody(res.body);
-      if (bodySide === "response" && res?.body) state.respBody = formatBody(res.body);
+      if (bodySide === "request" && res?.body) {
+        const chunk = formatBody(res.body);
+        state.reqBody = offset > 0 ? `${state.reqBody}${chunk}` : chunk;
+        state.reqOffset = Number(res.body.next_offset || 0);
+      } else if (bodySide === "response" && res?.body) {
+        const chunk = formatBody(res.body);
+        state.respBody = offset > 0 ? `${state.respBody}${chunk}` : chunk;
+        state.respOffset = Number(res.body.next_offset || 0);
+      } else if (spec.source === "finding_evidence" && res?.detail) {
+        state.reqBody = formatBody(res.detail.request);
+        state.respBody = formatBody(res.detail.response);
+        state.reqOffset = Number(res.detail.request?.next_offset || 0);
+        state.respOffset = Number(res.detail.response?.next_offset || 0);
+      }
     } catch (err) {
       state.error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -606,8 +627,9 @@ function openTrafficDrawer(ctx, spec) {
     }
   }
   function formatBody(bodyObj) {
+    if (!bodyObj) return "";
     if (typeof bodyObj === "string") return bodyObj;
-    if (typeof bodyObj?.text === "string") return bodyObj.text;
+    if (typeof bodyObj.content === "string") return bodyObj.content;
     return safeJsonText(bodyObj);
   }
   async function quoteToComposer() {
@@ -626,11 +648,13 @@ function openTrafficDrawer(ctx, spec) {
       return;
     }
     const pair = extractHttpPair(spec.source, state.data, state.reqBody, state.respBody);
+    const reqMore = Boolean(state.data?.detail?.request?.truncated || state.data?.body?.truncated) && state.reqOffset > 0;
+    const respMore = Boolean(state.data?.detail?.response?.truncated || state.data?.body?.truncated) && state.respOffset > 0;
     container.append(
       el("div", { class: "ax-actions", style: "margin-bottom:10px;" }, [
         el("button", { class: "ax-btn is-primary", text: "引用流量到 xSec 会话", onClick: quoteToComposer }),
-        spec.source === "finding_evidence" ? el("button", { class: "ax-btn", text: "加载请求正文", onClick: () => load("request") }) : null,
-        spec.source === "finding_evidence" ? el("button", { class: "ax-btn", text: "加载响应正文", onClick: () => load("response") }) : null
+        spec.source === "finding_evidence" ? el("button", { class: "ax-btn", text: reqMore ? "继续加载请求正文" : "重新拉取请求正文", onClick: () => load("request", reqMore ? state.reqOffset : 0) }) : null,
+        spec.source === "finding_evidence" ? el("button", { class: "ax-btn", text: respMore ? "继续加载响应正文" : "重新拉取响应正文", onClick: () => load("response", respMore ? state.respOffset : 0) }) : null
       ]),
       el("div", { class: "ax-traffic-grid" }, [
         el("div", { class: "ax-card" }, [
@@ -649,15 +673,16 @@ function openTrafficDrawer(ctx, spec) {
 function extractHttpPair(source, data, reqBody, respBody) {
   if (source === "proxy") {
     const ex = data?.exchange || {};
-    const req2 = [ex.req_headers || ex.request_headers || "", ex.req_body || ex.request_body || ""].filter(Boolean).join("\n\n");
-    const resp2 = [ex.resp_headers || ex.response_headers || "", ex.resp_body || ex.response_body || ""].filter(Boolean).join("\n\n");
-    return { request: req2 || safeJsonText(ex), response: resp2 || "—" };
+    if (typeof ex.req === "string" || typeof ex.resp === "string") {
+      return { request: ex.req || "—", response: ex.resp || "—" };
+    }
+    return { request: safeJsonText(ex), response: "—" };
   }
   const d = data?.detail || {};
-  const snap = d.snapshot || d;
-  const req = [snap.req_head || d.req_head || "", reqBody].filter(Boolean).join("\n\n");
-  const resp = [snap.resp_head || d.resp_head || "", respBody].filter(Boolean).join("\n\n");
-  return { request: req || safeJsonText(d), response: resp || "点击上方按钮按需拉取响应正文" };
+  const snap = d.binding?.snapshot || d.snapshot || {};
+  const req = [snap.req_head || "", reqBody].filter(Boolean).join("\n\n");
+  const resp = [snap.resp_head || "", respBody].filter(Boolean).join("\n\n");
+  return { request: req || safeJsonText(d), response: resp || "—" };
 }
 function buildTrafficCitation(spec, state) {
   const pair = extractHttpPair(spec.source, state.data, state.reqBody, state.respBody);
@@ -679,7 +704,7 @@ async function renderSessionsTab(ctx, hostEl, taskId) {
     { key: "plan", label: "Planner 规划会话", writable: false, status: "readonly" },
     ...intents.map((it) => ({
       key: `intent:${it.id}`,
-      label: `Worker #${it.id} ${it.summary || it.data?.summary || ""}`.trim(),
+      label: `Worker #${it.id} ${it.payload || it.summary || ""}`.trim(),
       writable: false,
       status: it.state || "open"
     }))
@@ -772,13 +797,15 @@ async function renderOverviewTab(ctx, hostEl, taskId) {
   const data = await ctx.api.callMCP("xsec.artex.tasks.overview", { task_id: taskId });
   const task = data?.task || {};
   const stats = data?.stats || {};
+  const totalTok = formatTokenTotal(data?.tokens?.total || task.tokens);
+  const confirmedCount = stats.findings_confirmed ?? sumFindingCounts(task.findings);
   clear(hostEl);
   hostEl.append(el("div", { class: "ax-scroll" }, [
     el("div", { class: "ax-grid-stats" }, [
-      statCard("任务状态", task.status || "—"),
-      statCard("确认发现", stats.findings ?? task.findings ?? 0),
-      statCard("探索节点", stats.nodes ?? stats.intents ?? "—"),
-      statCard("总 Token", data?.tokens?.total?.total ?? data?.tokens?.total?.input ?? "—")
+      statCard("任务状态", task.status || stats.engine_mode || "—"),
+      statCard("确认发现", confirmedCount),
+      statCard("关联资产", stats.assets ?? "—"),
+      statCard("总 Token", totalTok)
     ]),
     sectionCard("目标（Goals）", asList(data?.goals?.goals || data?.goals)),
     sectionCard("操作约束（Constraints）", asList(data?.constraints?.constraints || data?.constraints)),
@@ -786,6 +813,16 @@ async function renderOverviewTab(ctx, hostEl, taskId) {
     sectionCard("任务级资产规则（只读）", asList(data?.intercept_rules?.rules || data?.intercept_rules)),
     sectionCard("按模型 Token 统计", asList(data?.tokens_by_model?.models || data?.tokens_by_model))
   ]));
+}
+function sumFindingCounts(counts) {
+  if (typeof counts === "number") return counts;
+  if (!counts || typeof counts !== "object") return 0;
+  return (counts.critical || 0) + (counts.high || 0) + (counts.medium || 0) + (counts.low || 0);
+}
+function formatTokenTotal(tok) {
+  if (!tok || typeof tok !== "object") return "—";
+  const sum = Number(tok.input_tokens || 0) + Number(tok.output_tokens || 0);
+  return sum > 0 ? sum.toLocaleString() : "0";
 }
 async function renderGraphTab(ctx, hostEl, taskId) {
   const data = await ctx.api.callMCP("xsec.artex.tasks.exploration-graph", { task_id: taskId });
@@ -820,12 +857,13 @@ async function renderBroadcastTab(ctx, hostEl, taskId) {
       return;
     }
     for (const item of items) {
+      const nodeType = item.type || item.kind || "node";
       body.append(el("div", { class: "ax-card" }, [
         el("div", { class: "ax-card-title" }, [
-          el("span", { text: `#${item.id} ${item.summary || item.data?.summary || item.kind}` }),
-          el("span", {}, [badge(item.kind || "node", "accent"), " ", statusBadge(item.state)])
+          el("span", { text: `#${item.id} ${item.payload || item.summary || nodeType}` }),
+          el("span", {}, [badge(nodeType, "accent"), " ", statusBadge(item.state)])
         ]),
-        el("div", { class: "ax-row-sub", text: item.created_at || item.ts || "" })
+        el("div", { class: "ax-row-sub", text: item.ts || item.created_at || "" })
       ]));
     }
   }
@@ -868,7 +906,7 @@ function renderFindingsTable(ctx, items, contextTaskId = "") {
     const fid = String(f.finding_id ?? f.id ?? "");
     return el("tr", {}, [
       el("td", { text: `#${fid}` }),
-      el("td", { text: f.name || f.title || "未命名发现" }),
+      el("td", { text: f.name || f.vulnclass || "未命名发现" }),
       el("td", {}, [severityBadge(f.severity)]),
       el("td", {}, [statusBadge(f.status)]),
       el("td", { text: f.vulnclass || "—" }),
@@ -910,8 +948,9 @@ async function openFindingDetailDrawer(ctx, findingId, contextTaskId = "") {
     el("div", { class: "ax-card" }, [
       el("div", { class: "ax-card-title", text: `绑定证据流量（${bindings.length}）` }),
       bindings.length === 0 ? renderEmpty("该发现未绑定原始流量快照") : el("div", {}, bindings.map(
-        (b) => el("div", { class: "ax-row", onClick: () => openTrafficDrawer(ctx, { source: "finding_evidence", findingId, bindingId: b.id || b.binding_id, contextTaskId }) }, [
-          el("div", { class: "ax-row-title", text: `#${b.id || b.binding_id} ${b.role || "evidence"} ${b.note || ""}` })
+        (b) => el("div", { class: "ax-row", onClick: () => openTrafficDrawer(ctx, { source: "finding_evidence", findingId, bindingId: b.id, contextTaskId }) }, [
+          el("div", { class: "ax-row-title", text: `#${b.id} [${b.role || "evidence"}] ${b.snapshot?.method || ""} ${b.snapshot?.url || b.note || ""}`.trim() }),
+          el("div", { class: "ax-row-sub", text: b.snapshot?.status ? `HTTP ${b.snapshot.status} · ${b.note || ""}`.trim() : b.note || "" })
         ])
       ))
     ]),
@@ -1015,12 +1054,18 @@ async function renderAssetsTab(ctx, hostEl, taskId) {
   );
   await load();
 }
+function formatAssetValue(a) {
+  if (a.url) return a.method ? `${a.method} ${a.url}` : a.url;
+  if (a.domain) return a.port ? `${a.domain}:${a.port}` : a.domain;
+  if (a.ip) return a.port ? `${a.ip}:${a.port}` : a.ip;
+  return a.app_name || a.service_name || a.root_domain || safeJsonText(a);
+}
 function buildAssetsTable(items) {
   const rows = items.map((a) => el("tr", {}, [
     el("td", { text: String(a.id ?? "—") }),
     el("td", {}, [badge(a.type || "asset")]),
-    el("td", { text: a.value || a.name || a.url || safeJsonText(a) }),
-    el("td", { text: a.source || "—" })
+    el("td", { text: formatAssetValue(a) }),
+    el("td", { text: a.task_source_summary || a.task_source || "—" })
   ]));
   return el("table", { class: "ax-table" }, [
     el("thead", {}, [el("tr", {}, ["ID", "类型", "资产值", "来源"].map((h) => el("th", { text: h })))]),
@@ -1063,10 +1108,10 @@ async function renderInterceptTab(ctx, hostEl, taskId) {
   } else {
     const trs = rows.map((r) => el("tr", {}, [
       el("td", { text: `#${r.id}` }),
-      el("td", { text: r.tool || r.tool_name || "—" }),
-      el("td", {}, [statusBadge(r.status || r.action)]),
+      el("td", { text: r.tool_name || "—" }),
+      el("td", {}, [statusBadge(r.status)]),
       el("td", {}, [badge(r.decision_source || "rule")]),
-      el("td", { text: r.summary || r.reason || "—" }),
+      el("td", { text: r.reason || "—" }),
       el("td", {}, [
         el("button", { class: "ax-btn", text: "查看审计详情", onClick: () => openInterceptDetail(ctx, r.id, r.conversation_id) })
       ])
@@ -1244,11 +1289,35 @@ function openCreateTaskDrawer(ctx, onCreated) {
 async function renderGlobalConversations(ctx, hostEl) {
   const data = await ctx.api.callMCP("xsec.artex.conversations.list", { include_agents: true });
   const convs = asList(data?.conversations?.conversations || data?.conversations);
+  const agents = asList(data?.agents?.agents || data?.agents);
+  const defaultAgent = agents.find((a) => a.key === "auto")?.key || agents[0]?.key || "auto";
   let activeId = convs[0]?.id || 0;
+  let selectedAgent = defaultAgent;
   clear(hostEl);
   const left = el("div", { class: "ax-pane-left" });
   const right = el("div", { class: "ax-pane-right" });
   hostEl.append(el("div", { class: "ax-split" }, [left, right]));
+  function renderLeft() {
+    clear(left);
+    const bar = el("div", { class: "ax-toolbar" }, [
+      el("button", { class: "ax-btn is-primary", text: "+ 新建对话", onClick: () => {
+        activeId = 0;
+        renderLeft();
+        void loadMsgs();
+      } })
+    ]);
+    const list = el("div", { class: "ax-scroll" }, convs.length === 0 ? [renderEmpty("暂无全局对话")] : convs.map(
+      (c) => el("div", {
+        class: c.id === activeId ? "ax-row is-selected" : "ax-row",
+        onClick: () => {
+          activeId = c.id;
+          renderLeft();
+          void loadMsgs();
+        }
+      }, [el("div", { class: "ax-row-title", text: c.title || `对话 #${c.id}` }), el("div", { class: "ax-row-sub", text: c.agent_key || "" })])
+    ));
+    left.append(bar, list);
+  }
   async function loadMsgs() {
     clear(right);
     const scroll = el("div", { class: "ax-scroll" });
@@ -1258,13 +1327,20 @@ async function renderGlobalConversations(ctx, hostEl) {
       if (items.length === 0) scroll.append(renderEmpty("该对话暂无消息"));
       for (const m of items) {
         scroll.append(el("div", { class: "ax-card" }, [
-          el("div", { class: "ax-card-title", text: `#${m.seq ?? m.id ?? ""} ${m.kind || ""}` }),
-          el("div", { text: m.summary || m.text || safeJsonText(m) })
+          el("div", { class: "ax-card-title", text: `#${m.seq ?? ""} ${m.kind || ""}` }),
+          el("div", { text: m.summary || safeJsonText(m) })
         ]));
       }
     } else {
-      scroll.append(renderEmpty("输入首条消息以新建 ARTEX 全局对话"));
+      scroll.append(renderEmpty(`选择 Agent（当前：${selectedAgent}）并输入首条消息新建 ARTEX 对话`));
     }
+    const agentSel = activeId === 0 && agents.length > 0 ? el("select", {
+      class: "ax-select",
+      style: "max-width:140px;",
+      onChange: (e) => {
+        selectedAgent = e.target.value;
+      }
+    }, agents.map((a) => el("option", { value: a.key, text: a.name || a.key, selected: a.key === selectedAgent }))) : null;
     const input = el("input", { class: "ax-input", placeholder: "输入消息（支持 @task 引用关联任务）..." });
     const sendBtn = el("button", {
       class: "ax-btn is-primary",
@@ -1274,7 +1350,7 @@ async function renderGlobalConversations(ctx, hostEl) {
         if (!msg) return;
         const sent = await ctx.api.callMCP("xsec.artex.conversations.send", {
           conversation_id: activeId || void 0,
-          agent_key: activeId ? void 0 : "chat",
+          agent_key: activeId ? void 0 : selectedAgent,
           message: msg
         });
         input.value = "";
@@ -1282,17 +1358,9 @@ async function renderGlobalConversations(ctx, hostEl) {
         await loadMsgs();
       }
     });
-    right.append(scroll, el("div", { class: "ax-composer" }, [input, sendBtn]));
+    right.append(scroll, el("div", { class: "ax-composer" }, [agentSel, input, sendBtn]));
   }
-  left.append(el("div", { class: "ax-scroll" }, convs.length === 0 ? [renderEmpty("暂无全局对话")] : convs.map(
-    (c) => el("div", {
-      class: c.id === activeId ? "ax-row is-selected" : "ax-row",
-      onClick: () => {
-        activeId = c.id;
-        void loadMsgs();
-      }
-    }, [el("div", { class: "ax-row-title", text: c.title || `对话 #${c.id}` }), el("div", { class: "ax-row-sub", text: c.agent_key || "" })])
-  )));
+  renderLeft();
   await loadMsgs();
 }
 async function renderGlobalFindings(ctx, hostEl) {

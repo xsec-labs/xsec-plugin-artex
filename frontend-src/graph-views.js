@@ -32,8 +32,8 @@ export function renderExplorationGraph(graphData, onSelectNode) {
   const svg = svgEl("svg", { width, height, viewBox: `0 0 ${width} ${height}` });
 
   for (const edge of edges) {
-    const src = positions.get(String(edge.from ?? edge.source ?? edge.from_id ?? ""));
-    const dst = positions.get(String(edge.to ?? edge.target ?? edge.to_id ?? ""));
+    const src = positions.get(String(edge.src ?? edge.from ?? edge.source ?? ""));
+    const dst = positions.get(String(edge.dst ?? edge.to ?? edge.target ?? ""));
     if (!src || !dst) continue;
     svg.append(svgEl("line", {
       x1: src.x + NODE_W, y1: src.y + NODE_H / 2, x2: dst.x, y2: dst.y + NODE_H / 2,
@@ -48,10 +48,10 @@ export function renderExplorationGraph(graphData, onSelectNode) {
 }
 
 function groupByKind(nodes) {
-  const order = ["goal", "intent", "fact", "finding", "hint"];
+  const order = ["task", "begin", "goal", "intent", "fact", "finding", "hint", "digest"];
   const map = new Map();
   for (const n of nodes) {
-    const k = String(n.kind || "other").toLowerCase();
+    const k = String(n.type || n.kind || "other").toLowerCase();
     if (!map.has(k)) map.set(k, []);
     map.get(k).push(n);
   }
@@ -61,9 +61,10 @@ function groupByKind(nodes) {
 
 function buildGraphNodeGroup(pos, onSelectNode) {
   const { x, y, node } = pos;
+  const kind = node.type || node.kind || "node";
   const g = svgEl("g", { style: "cursor:pointer;" });
   g.addEventListener("click", () => onSelectNode(node));
-  const stroke = nodeStroke(node.kind);
+  const stroke = nodeStroke(kind);
   g.append(svgEl("rect", {
     x, y, width: NODE_W, height: NODE_H, rx: 8,
     fill: "var(--ui-surface)", stroke, "stroke-width": "1.6",
@@ -71,7 +72,7 @@ function buildGraphNodeGroup(pos, onSelectNode) {
   const title = svgEl("text", { x: x + 10, y: y + 17, fill: "var(--ui-text)", "font-size": "12", "font-weight": "600" });
   title.textContent = truncateText(nodeLabel(node), 20);
   const sub = svgEl("text", { x: x + 10, y: y + 33, fill: "var(--ui-muted)", "font-size": "10" });
-  sub.textContent = `${node.kind || "node"} · ${node.state || "—"}`;
+  sub.textContent = `${kind} · ${node.state || "—"}`;
   g.append(title, sub);
   return g;
 }
@@ -94,8 +95,8 @@ export function renderCoverageGraph(graphData, onSelectAsset) {
 
   const svg = svgEl("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}` });
   for (const edge of edges) {
-    const a = coords.get(String(edge.source || edge.from || ""));
-    const b = coords.get(String(edge.target || edge.to || ""));
+    const a = coords.get(String(edge.src || edge.source || edge.from || ""));
+    const b = coords.get(String(edge.dst || edge.target || edge.to || ""));
     if (!a || !b) continue;
     svg.append(svgEl("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: "var(--ui-hairline)", "stroke-width": "1.2" }));
   }
@@ -126,7 +127,7 @@ function nodeStroke(kind) {
 }
 
 function nodeLabel(node) {
-  return node.summary || node.title || node.text || node.data?.summary || node.data?.name || `#${node.id}`;
+  return node.payload || node.summary || node.title || node.text || `#${node.id}`;
 }
 
 function truncateText(text, max) {

@@ -15,7 +15,7 @@ import (
 
 const (
 	ServerName    = "xsec-artex-mcp"
-	ServerVersion = "0.1.0"
+	ServerVersion = "0.1.1"
 )
 
 type handlerFn func(ctx context.Context, call callContext, raw json.RawMessage) (any, error)

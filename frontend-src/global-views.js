@@ -129,11 +129,28 @@ function openCreateTaskDrawer(ctx, onCreated) {
 export async function renderGlobalConversations(ctx, hostEl) {
   const data = await ctx.api.callMCP("xsec.artex.conversations.list", { include_agents: true });
   const convs = asList(data?.conversations?.conversations || data?.conversations);
+  const agents = asList(data?.agents?.agents || data?.agents);
+  const defaultAgent = agents.find((a) => a.key === "auto")?.key || agents[0]?.key || "auto";
   let activeId = convs[0]?.id || 0;
+  let selectedAgent = defaultAgent;
   clear(hostEl);
   const left = el("div", { class: "ax-pane-left" });
   const right = el("div", { class: "ax-pane-right" });
   hostEl.append(el("div", { class: "ax-split" }, [left, right]));
+
+  function renderLeft() {
+    clear(left);
+    const bar = el("div", { class: "ax-toolbar" }, [
+      el("button", { class: "ax-btn is-primary", text: "+ 新建对话", onClick: () => { activeId = 0; renderLeft(); void loadMsgs(); } }),
+    ]);
+    const list = el("div", { class: "ax-scroll" }, convs.length === 0 ? [renderEmpty("暂无全局对话")] : convs.map((c) =>
+      el("div", {
+        class: c.id === activeId ? "ax-row is-selected" : "ax-row",
+        onClick: () => { activeId = c.id; renderLeft(); void loadMsgs(); },
+      }, [el("div", { class: "ax-row-title", text: c.title || `对话 #${c.id}` }), el("div", { class: "ax-row-sub", text: c.agent_key || "" })]),
+    ));
+    left.append(bar, list);
+  }
 
   async function loadMsgs() {
     clear(right);
@@ -144,13 +161,19 @@ export async function renderGlobalConversations(ctx, hostEl) {
       if (items.length === 0) scroll.append(renderEmpty("该对话暂无消息"));
       for (const m of items) {
         scroll.append(el("div", { class: "ax-card" }, [
-          el("div", { class: "ax-card-title", text: `#${m.seq ?? m.id ?? ""} ${m.kind || ""}` }),
-          el("div", { text: m.summary || m.text || safeJsonText(m) }),
+          el("div", { class: "ax-card-title", text: `#${m.seq ?? ""} ${m.kind || ""}` }),
+          el("div", { text: m.summary || safeJsonText(m) }),
         ]));
       }
     } else {
-      scroll.append(renderEmpty("输入首条消息以新建 ARTEX 全局对话"));
+      scroll.append(renderEmpty(`选择 Agent（当前：${selectedAgent}）并输入首条消息新建 ARTEX 对话`));
     }
+    const agentSel = activeId === 0 && agents.length > 0
+      ? el("select", {
+          class: "ax-select", style: "max-width:140px;",
+          onChange: (e) => { selectedAgent = e.target.value; },
+        }, agents.map((a) => el("option", { value: a.key, text: a.name || a.key, selected: a.key === selectedAgent })))
+      : null;
     const input = el("input", { class: "ax-input", placeholder: "输入消息（支持 @task 引用关联任务）..." });
     const sendBtn = el("button", {
       class: "ax-btn is-primary", text: "发送",
@@ -158,22 +181,17 @@ export async function renderGlobalConversations(ctx, hostEl) {
         const msg = input.value.trim();
         if (!msg) return;
         const sent = await ctx.api.callMCP("xsec.artex.conversations.send", {
-          conversation_id: activeId || undefined, agent_key: activeId ? undefined : "chat", message: msg,
+          conversation_id: activeId || undefined, agent_key: activeId ? undefined : selectedAgent, message: msg,
         });
         input.value = "";
         if (sent?.conversation_id) activeId = Number(sent.conversation_id);
         await loadMsgs();
       },
     });
-    right.append(scroll, el("div", { class: "ax-composer" }, [input, sendBtn]));
+    right.append(scroll, el("div", { class: "ax-composer" }, [agentSel, input, sendBtn]));
   }
 
-  left.append(el("div", { class: "ax-scroll" }, convs.length === 0 ? [renderEmpty("暂无全局对话")] : convs.map((c) =>
-    el("div", {
-      class: c.id === activeId ? "ax-row is-selected" : "ax-row",
-      onClick: () => { activeId = c.id; void loadMsgs(); },
-    }, [el("div", { class: "ax-row-title", text: c.title || `对话 #${c.id}` }), el("div", { class: "ax-row-sub", text: c.agent_key || "" })]),
-  )));
+  renderLeft();
   await loadMsgs();
 }
 

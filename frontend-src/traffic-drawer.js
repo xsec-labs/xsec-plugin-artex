@@ -7,9 +7,17 @@ export function openTrafficDrawer(ctx, spec) {
     : `漏洞证据流量 #${spec.findingId} / ${spec.bindingId}`;
   openDrawer(ctx.root, title, container);
 
-  const state = { loading: true, error: "", data: null, reqBody: "", respBody: "" };
+  const state = {
+    loading: true,
+    error: "",
+    data: null,
+    reqBody: "",
+    respBody: "",
+    reqOffset: 0,
+    respOffset: 0,
+  };
 
-  async function load(bodySide = "") {
+  async function load(bodySide = "", offset = 0) {
     state.loading = true;
     state.error = "";
     render();
@@ -22,12 +30,24 @@ export function openTrafficDrawer(ctx, spec) {
             binding_id: String(spec.bindingId),
             context_task_id: spec.contextTaskId ? String(spec.contextTaskId) : undefined,
             body_side: bodySide || undefined,
-            body_offset: 0,
+            body_offset: offset,
           };
       const res = await ctx.api.callMCP("xsec.artex.traffic.detail", params);
       state.data = res;
-      if (bodySide === "request" && res?.body) state.reqBody = formatBody(res.body);
-      if (bodySide === "response" && res?.body) state.respBody = formatBody(res.body);
+      if (bodySide === "request" && res?.body) {
+        const chunk = formatBody(res.body);
+        state.reqBody = offset > 0 ? `${state.reqBody}${chunk}` : chunk;
+        state.reqOffset = Number(res.body.next_offset || 0);
+      } else if (bodySide === "response" && res?.body) {
+        const chunk = formatBody(res.body);
+        state.respBody = offset > 0 ? `${state.respBody}${chunk}` : chunk;
+        state.respOffset = Number(res.body.next_offset || 0);
+      } else if (spec.source === "finding_evidence" && res?.detail) {
+        state.reqBody = formatBody(res.detail.request);
+        state.respBody = formatBody(res.detail.response);
+        state.reqOffset = Number(res.detail.request?.next_offset || 0);
+        state.respOffset = Number(res.detail.response?.next_offset || 0);
+      }
     } catch (err) {
       state.error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -37,8 +57,9 @@ export function openTrafficDrawer(ctx, spec) {
   }
 
   function formatBody(bodyObj) {
+    if (!bodyObj) return "";
     if (typeof bodyObj === "string") return bodyObj;
-    if (typeof bodyObj?.text === "string") return bodyObj.text;
+    if (typeof bodyObj.content === "string") return bodyObj.content;
     return safeJsonText(bodyObj);
   }
 
@@ -59,14 +80,16 @@ export function openTrafficDrawer(ctx, spec) {
       return;
     }
     const pair = extractHttpPair(spec.source, state.data, state.reqBody, state.respBody);
+    const reqMore = Boolean(state.data?.detail?.request?.truncated || state.data?.body?.truncated) && state.reqOffset > 0;
+    const respMore = Boolean(state.data?.detail?.response?.truncated || state.data?.body?.truncated) && state.respOffset > 0;
     container.append(
       el("div", { class: "ax-actions", style: "margin-bottom:10px;" }, [
         el("button", { class: "ax-btn is-primary", text: "引用流量到 xSec 会话", onClick: quoteToComposer }),
         spec.source === "finding_evidence"
-          ? el("button", { class: "ax-btn", text: "加载请求正文", onClick: () => load("request") })
+          ? el("button", { class: "ax-btn", text: reqMore ? "继续加载请求正文" : "重新拉取请求正文", onClick: () => load("request", reqMore ? state.reqOffset : 0) })
           : null,
         spec.source === "finding_evidence"
-          ? el("button", { class: "ax-btn", text: "加载响应正文", onClick: () => load("response") })
+          ? el("button", { class: "ax-btn", text: respMore ? "继续加载响应正文" : "重新拉取响应正文", onClick: () => load("response", respMore ? state.respOffset : 0) })
           : null,
       ]),
       el("div", { class: "ax-traffic-grid" }, [
@@ -88,15 +111,16 @@ export function openTrafficDrawer(ctx, spec) {
 function extractHttpPair(source, data, reqBody, respBody) {
   if (source === "proxy") {
     const ex = data?.exchange || {};
-    const req = [ex.req_headers || ex.request_headers || "", ex.req_body || ex.request_body || ""].filter(Boolean).join("\n\n");
-    const resp = [ex.resp_headers || ex.response_headers || "", ex.resp_body || ex.response_body || ""].filter(Boolean).join("\n\n");
-    return { request: req || safeJsonText(ex), response: resp || "—" };
+    if (typeof ex.req === "string" || typeof ex.resp === "string") {
+      return { request: ex.req || "—", response: ex.resp || "—" };
+    }
+    return { request: safeJsonText(ex), response: "—" };
   }
   const d = data?.detail || {};
-  const snap = d.snapshot || d;
-  const req = [snap.req_head || d.req_head || "", reqBody].filter(Boolean).join("\n\n");
-  const resp = [snap.resp_head || d.resp_head || "", respBody].filter(Boolean).join("\n\n");
-  return { request: req || safeJsonText(d), response: resp || "点击上方按钮按需拉取响应正文" };
+  const snap = d.binding?.snapshot || d.snapshot || {};
+  const req = [snap.req_head || "", reqBody].filter(Boolean).join("\n\n");
+  const resp = [snap.resp_head || "", respBody].filter(Boolean).join("\n\n");
+  return { request: req || safeJsonText(d), response: resp || "—" };
 }
 
 function buildTrafficCitation(spec, state) {

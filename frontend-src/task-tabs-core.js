@@ -9,7 +9,7 @@ export async function renderSessionsTab(ctx, hostEl, taskId) {
     { key: "main", label: "主 Agent 编排会话", writable: true, status: data?.chat_status?.running ? "running" : "idle" },
     { key: "plan", label: "Planner 规划会话", writable: false, status: "readonly" },
     ...intents.map((it) => ({
-      key: `intent:${it.id}`, label: `Worker #${it.id} ${it.summary || it.data?.summary || ""}`.trim(),
+      key: `intent:${it.id}`, label: `Worker #${it.id} ${it.payload || it.summary || ""}`.trim(),
       writable: false, status: it.state || "open",
     })),
   ];
@@ -104,13 +104,15 @@ export async function renderOverviewTab(ctx, hostEl, taskId) {
   const data = await ctx.api.callMCP("xsec.artex.tasks.overview", { task_id: taskId });
   const task = data?.task || {};
   const stats = data?.stats || {};
+  const totalTok = formatTokenTotal(data?.tokens?.total || task.tokens);
+  const confirmedCount = stats.findings_confirmed ?? sumFindingCounts(task.findings);
   clear(hostEl);
   hostEl.append(el("div", { class: "ax-scroll" }, [
     el("div", { class: "ax-grid-stats" }, [
-      statCard("任务状态", task.status || "—"),
-      statCard("确认发现", stats.findings ?? task.findings ?? 0),
-      statCard("探索节点", stats.nodes ?? stats.intents ?? "—"),
-      statCard("总 Token", data?.tokens?.total?.total ?? data?.tokens?.total?.input ?? "—"),
+      statCard("任务状态", task.status || stats.engine_mode || "—"),
+      statCard("确认发现", confirmedCount),
+      statCard("关联资产", stats.assets ?? "—"),
+      statCard("总 Token", totalTok),
     ]),
     sectionCard("目标（Goals）", asList(data?.goals?.goals || data?.goals)),
     sectionCard("操作约束（Constraints）", asList(data?.constraints?.constraints || data?.constraints)),
@@ -118,6 +120,18 @@ export async function renderOverviewTab(ctx, hostEl, taskId) {
     sectionCard("任务级资产规则（只读）", asList(data?.intercept_rules?.rules || data?.intercept_rules)),
     sectionCard("按模型 Token 统计", asList(data?.tokens_by_model?.models || data?.tokens_by_model)),
   ]));
+}
+
+function sumFindingCounts(counts) {
+  if (typeof counts === "number") return counts;
+  if (!counts || typeof counts !== "object") return 0;
+  return (counts.critical || 0) + (counts.high || 0) + (counts.medium || 0) + (counts.low || 0);
+}
+
+function formatTokenTotal(tok) {
+  if (!tok || typeof tok !== "object") return "—";
+  const sum = Number(tok.input_tokens || 0) + Number(tok.output_tokens || 0);
+  return sum > 0 ? sum.toLocaleString() : "0";
 }
 
 export async function renderGraphTab(ctx, hostEl, taskId) {
@@ -152,12 +166,13 @@ export async function renderBroadcastTab(ctx, hostEl, taskId) {
       return;
     }
     for (const item of items) {
+      const nodeType = item.type || item.kind || "node";
       body.append(el("div", { class: "ax-card" }, [
         el("div", { class: "ax-card-title" }, [
-          el("span", { text: `#${item.id} ${item.summary || item.data?.summary || item.kind}` }),
-          el("span", {}, [badge(item.kind || "node", "accent"), " ", statusBadge(item.state)]),
+          el("span", { text: `#${item.id} ${item.payload || item.summary || nodeType}` }),
+          el("span", {}, [badge(nodeType, "accent"), " ", statusBadge(item.state)]),
         ]),
-        el("div", { class: "ax-row-sub", text: item.created_at || item.ts || "" }),
+        el("div", { class: "ax-row-sub", text: item.ts || item.created_at || "" }),
       ]));
     }
   }
@@ -189,7 +204,7 @@ export function renderFindingsTable(ctx, items, contextTaskId = "") {
     const fid = String(f.finding_id ?? f.id ?? "");
     return el("tr", {}, [
       el("td", { text: `#${fid}` }),
-      el("td", { text: f.name || f.title || "未命名发现" }),
+      el("td", { text: f.name || f.vulnclass || "未命名发现" }),
       el("td", {}, [severityBadge(f.severity)]),
       el("td", {}, [statusBadge(f.status)]),
       el("td", { text: f.vulnclass || "—" }),
@@ -231,8 +246,9 @@ export async function openFindingDetailDrawer(ctx, findingId, contextTaskId = ""
     el("div", { class: "ax-card" }, [
       el("div", { class: "ax-card-title", text: `绑定证据流量（${bindings.length}）` }),
       bindings.length === 0 ? renderEmpty("该发现未绑定原始流量快照") : el("div", {}, bindings.map((b) =>
-        el("div", { class: "ax-row", onClick: () => openTrafficDrawer(ctx, { source: "finding_evidence", findingId, bindingId: b.id || b.binding_id, contextTaskId }) }, [
-          el("div", { class: "ax-row-title", text: `#${b.id || b.binding_id} ${b.role || "evidence"} ${b.note || ""}` }),
+        el("div", { class: "ax-row", onClick: () => openTrafficDrawer(ctx, { source: "finding_evidence", findingId, bindingId: b.id, contextTaskId }) }, [
+          el("div", { class: "ax-row-title", text: `#${b.id} [${b.role || "evidence"}] ${b.snapshot?.method || ""} ${b.snapshot?.url || b.note || ""}`.trim() }),
+          el("div", { class: "ax-row-sub", text: b.snapshot?.status ? `HTTP ${b.snapshot.status} · ${b.note || ""}`.trim() : (b.note || "") }),
         ]),
       )),
     ]),
