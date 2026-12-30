@@ -108,6 +108,29 @@ const CASES = [
     await p.click("重试");
     await p.until("流量列表", () => p.root.querySelectorAll(".ax-row").length === 3);
   } },
+  { name: "出错后 ARTEX 停掉：顶部状态跟着变，展开的原始信息不收起，恢复后两处都恢复", async run(p) {
+    const status = () => text(p.root.querySelector(".ax-conn"));
+    const refresh = () => p.root.querySelector(".ax-topbar .ax-iconbtn").click();
+    p.host.fail("xsec.artex.traffic.list", "ARTEX HTTP 500: boom");
+    await p.tab("流量");
+    const details = await p.until("错误说明", () => p.root.querySelector(".ax-error details"));
+    expect(status() === "已连接", "只有这块内容出错时连接状态不该变");
+    details.open = true;
+    const seen = p.calls("xsec.artex.traffic.list").length;
+    refresh();
+    await p.until("后台重试", () => p.calls("xsec.artex.traffic.list").length > seen);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(details.isConnected && details.open, "同一个错误不该重画");
+    p.host.recover("xsec.artex.traffic.list");
+    p.host.fail("*", "connect: connection refused");
+    refresh();
+    await p.until("顶部连不上", () => status() === "连不上 ARTEX");
+    await p.until("正文连不上", () => text(p.root.querySelector(".ax-error")).includes("连不上"));
+    p.host.recover("*");
+    refresh();
+    await p.until("流量列表", () => p.root.querySelectorAll(".ax-row").length === 3);
+    expect(status() === "已连接", "恢复后顶部应该是已连接");
+  } },
   { name: "报告里的 HTML、链接和图片只当文字显示", opts: { report: "| 项 | 值 |\n| --- | --- |\n| a\\|b | **重** |\n\n<img src=x onerror=alert(1)> [点我](https://evil.example)\n\n2*3*4" }, async run(p) {
     await p.row(1);
     await p.tab("报告");

@@ -137,6 +137,7 @@ export function normalizeGroups(result) {
     const children = listOf(group, "findings", "items", "children");
     return {
       raw: group,
+      id: String(group.key || group.vulnclass || group.asset || group.host || group.name || group.title || group.label || ""),
       name: String(group.name || group.title || group.vulnclass || group.asset || group.label || group.host || group.key || "未分类"),
       kind: String(group.vulnclass || ""),
       count: Number(group.count ?? group.total ?? children.length),

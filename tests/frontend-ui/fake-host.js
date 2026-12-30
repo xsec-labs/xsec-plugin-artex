@@ -252,13 +252,14 @@ export function createFakeHost({ scenario = "normal", state, tasks, report = REP
     calls,
     config,
     taskList,
+    // method 传 "*" 时所有请求都失败，用来模拟 ARTEX 停掉。
     fail: (method, message) => failures.set(method, message),
     recover: (method) => failures.delete(method),
     getState: () => viewState,
     setState: (value) => { viewState = structuredClone(value); },
     async request(method, params = {}) {
       calls.push({ method, params });
-      const reason = blockedReason(method) || failures.get(method);
+      const reason = blockedReason(method) || failures.get(method) || failures.get("*");
       if (reason) throw new Error(reason);
       const handler = handlers[method];
       if (!handler) throw new Error(`未预期的宿主方法：${method}`);

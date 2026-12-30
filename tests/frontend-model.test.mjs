@@ -98,3 +98,28 @@ test("the pager reloads every opened page and stops at the total", async () => {
 test("only loopback addresses count as this machine", () => {
   assert.deepEqual(["127.0.0.1", "[::1]", "localhost", "127.0.0.1.example.com", "10.0.0.2"].map(isLoopback), [true, true, true, false, false]);
 });
+
+test("展开很多页后，刷新只取第一页和新的一页，不丢也不重复", async () => {
+  let rows = Array.from({ length: 16 }, (_, i) => ({ id: i }));
+  let asked = [];
+  const pager = createPager({
+    pageSize: 2,
+    fetchPage: async (index, size) => {
+      asked.push(index);
+      return { items: rows.slice(index * size, (index + 1) * size), total: rows.length };
+    },
+  });
+  await pager.load();
+  for (let page = 2; page <= 7; page += 1) {
+    pager.more();
+    asked = [];
+    await pager.load();
+  }
+  assert.deepEqual(asked, [0, 6]);
+  asked = [];
+  rows = [{ id: "new" }, ...rows];
+  const { items, hasMore } = await pager.load();
+  assert.deepEqual(asked, [0]);
+  assert.deepEqual(items.map((r) => r.id), ["new", ...Array.from({ length: 14 }, (_, i) => i)]);
+  assert.equal(hasMore, true);
+});

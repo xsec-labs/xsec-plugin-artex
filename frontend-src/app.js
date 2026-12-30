@@ -17,15 +17,34 @@ const POLL_MS = 10_000;
 // 开销大的读取（一次要向 ARTEX 发多个请求）每 6 次轮询才刷新一回。
 const FULL_EVERY = 6;
 
-export function mountWorkspace(root, api, host) {
+export function mountWorkspace(root, rpc, host) {
   const saved = host.getState?.() ?? {};
   const state = { view: "tasks", scope: "", taskId: "", tab: "progress", progressView: "feed", assetView: "list", draft: {}, ...saved };
-  const conn = { info: null, error: null, stale: null };
+  // error：开始时就连不上，整页显示原因；offline：用着用着断了；stale：某块内容没能刷新。
+  const conn = { info: null, error: null, offline: null, stale: null };
   let current = null;
   let disposed = false;
   let ticks = 0;
 
+  // 每次请求的结果都反映到顶部的连接状态，内容区显示什么都不会和它矛盾。
+  const api = {
+    ...rpc,
+    async callMCP(...args) {
+      try {
+        const result = await rpc.callMCP(...args);
+        conn.offline = null;
+        renderStatus();
+        return result;
+      } catch (err) {
+        if (explainError(err).connection) conn.offline = err;
+        renderStatus();
+        throw err;
+      }
+    },
+  };
+
   const topbar = el("header", { class: "ax-topbar" });
+  const status = el("div", { class: "ax-conn" });
   const body = el("div", { class: "ax-body" });
   const shell = el("div", { class: "ax-shell" }, [topbar, body]);
   root.append(shell);
@@ -37,7 +56,11 @@ export function mountWorkspace(root, api, host) {
     persist: () => host.setState?.({ ...state }),
     toast: (message) => showToast(root, message),
     fail: (err) => showToast(root, errorLine(err), "danger"),
-    onStale: (err) => { conn.stale = err; renderTopbar(); },
+    onStale: (err) => {
+      if (err && explainError(err).connection) return;
+      conn.stale = err;
+      renderStatus();
+    },
     openTask,
     async askAgent(text) {
       try {
@@ -75,6 +98,7 @@ export function mountWorkspace(root, api, host) {
   function showView() {
     current?.dispose?.();
     current = null;
+    conn.stale = null;
     clear(body);
     if (conn.error) {
       body.append(el("div", { class: "ax-blocked" }, [errorState(conn.error, () => void connect())]));
@@ -85,10 +109,7 @@ export function mountWorkspace(root, api, host) {
   }
 
   function renderTopbar() {
-    const problem = conn.error ?? conn.stale;
-    const label = problem ? explainError(problem).title : conn.info ? "已连接" : "正在连接";
-    const tone = problem ? "is-danger" : conn.info ? "is-ok" : "";
-    const detail = conn.info ? [conn.info.base_url, conn.info.health?.version && `版本 ${conn.info.health.version}`].filter(Boolean).join(" · ") : label;
+    renderStatus();
     topbar.replaceChildren(
       tabs(VIEWS, state.view, (id) => {
         // 再点一次“任务”回到任务列表。
@@ -97,15 +118,24 @@ export function mountWorkspace(root, api, host) {
         ctx.persist();
         showView();
       }, { label: "ARTEX 协同", className: "ax-nav" }),
-      el("div", { class: "ax-conn", title: detail }, [el("span", { class: `ax-dot ${tone}` }), el("span", { class: "ax-conn-label", text: label })]),
+      status,
       iconButton("refresh", "刷新", () => void refreshAll()),
     );
   }
 
+  // 只更新连接状态这一小块，不重画页签，避免抢走键盘焦点。
+  function renderStatus() {
+    const problem = conn.error ?? conn.offline ?? conn.stale;
+    const label = problem ? explainError(problem).title : conn.info ? "已连接" : "正在连接";
+    const tone = problem ? "is-danger" : conn.info ? "is-ok" : "";
+    status.title = conn.info ? [conn.info.base_url, conn.info.health?.version && `版本 ${conn.info.health.version}`].filter(Boolean).join(" · ") : label;
+    if (status.textContent !== label) status.replaceChildren(el("span", { class: `ax-dot ${tone}` }), el("span", { class: "ax-conn-label", text: label }));
+  }
+
   async function refreshAll() {
-    conn.stale = null;
     if (conn.error) return connect();
-    renderTopbar();
+    conn.stale = null;
+    renderStatus();
     current?.refresh?.({ full: true });
   }
 
@@ -122,17 +152,10 @@ export function mountWorkspace(root, api, host) {
       if (!disposed) await connect();
       return;
     }
-    conn.stale = null;
-    await current?.refresh?.({ full: ticks % FULL_EVERY === 0 });
-    if (!disposed) renderStatusOnly();
-  }
-
-  // 轮询时只更新连接状态那一小块，不重画页签，避免抢走键盘焦点。
-  function renderStatusOnly() {
-    if (conn.stale) return;
-    topbar.querySelector(".ax-dot")?.classList.replace("is-danger", "is-ok");
-    const label = topbar.querySelector(".ax-conn-label");
-    if (label && conn.info) label.textContent = "已连接";
+    // 没人撤回的刷新失败提示在整份刷新时清掉，还失败的会重新报上来。
+    const full = ticks % FULL_EVERY === 0;
+    if (full) conn.stale = null;
+    current?.refresh?.({ full });
   }
 
   const timer = setInterval(() => void tick(), POLL_MS);

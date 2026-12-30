@@ -446,6 +446,7 @@ function normalizeGroups(result) {
     const children = listOf(group, "findings", "items", "children");
     return {
       raw: group,
+      id: String(group.key || group.vulnclass || group.asset || group.host || group.name || group.title || group.label || ""),
       name: String(group.name || group.title || group.vulnclass || group.asset || group.label || group.host || group.key || "未分类"),
       kind: String(group.vulnclass || ""),
       count: Number(group.count ?? group.total ?? children.length),
@@ -639,15 +640,15 @@ var RULES = [
   { test: /缺少凭据|未配置 ARTEX 凭据|account context/i, title: "还没有填写 ARTEX 凭据", hint: `到「${SETTINGS}」填写后再试` },
   { test: /explicit retry/i, title: "ARTEX 连接需要重新启动", hint: "到插件页对 ARTEX 协同点“重试”" },
   { test: /远端连接开关未开启/, title: "只允许连接本机的 ARTEX", hint: `要连接其他机器，先在「${SETTINGS}」里允许` },
-  { test: /登录.*(HTTP 401|密码错误)|用户名或密码错误|HTTP 401/, title: "ARTEX 拒绝了登录", hint: `检查「${SETTINGS}」里的凭据` },
-  { test: /connection refused|no such host|actively refused|connect: /i, title: "连不上 ARTEX", hint: `确认 ARTEX 已经启动，或在「${SETTINGS}」里改地址` },
-  { test: /deadline exceeded|timeout|timed out|超时/i, title: "ARTEX 没有及时响应", hint: "稍后再试" },
+  { test: /登录.*(HTTP 401|密码错误)|用户名或密码错误|HTTP 401/, title: "ARTEX 拒绝了登录", hint: `检查「${SETTINGS}」里的凭据`, connection: true },
+  { test: /connection refused|no such host|actively refused|connect: /i, title: "连不上 ARTEX", hint: `确认 ARTEX 已经启动，或在「${SETTINGS}」里改地址`, connection: true },
+  { test: /deadline exceeded|timeout|timed out|超时/i, title: "ARTEX 没有及时响应", hint: "稍后再试", connection: true },
   { test: /HTTP 404/, title: "ARTEX 里找不到这条记录", hint: "它可能已被删除或归档" }
 ];
 function explainError(err) {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   const rule = RULES.find((item) => item.test.test(raw));
-  if (rule) return { title: rule.title, hint: rule.hint, raw };
+  if (rule) return { title: rule.title, hint: rule.hint, raw, connection: Boolean(rule.connection) };
   const http = raw.match(/HTTP (\d{3})(?::\s*(.*))?$/s);
   if (http) return { title: `ARTEX 返回了错误（${http[1]}）`, hint: (http[2] || "").slice(0, 200), raw };
   return { title: "操作没有完成", hint: raw.slice(0, 200), raw: raw.length > 200 ? raw : "" };
@@ -671,17 +672,24 @@ function createRegion(host, { load, render, onStale = () => {
 }, rows = 4 }) {
   let token = 0;
   let shown = "";
+  let failed = "";
+  let stale = false;
   let disposed = false;
   async function run(silent) {
     const mine = ++token;
-    const keep = silent && shown !== "";
+    const keep = silent && (shown !== "" || failed !== "");
     if (!keep) {
       shown = "";
+      failed = "";
       host.replaceChildren(skeleton(rows));
     }
     try {
       const data = await load();
       if (disposed || mine !== token) return;
+      if (stale) {
+        stale = false;
+        onStale(null);
+      }
       const signature = JSON.stringify(data) ?? "null";
       if (keep && signature === shown) return;
       const top = host.scrollTop;
@@ -689,35 +697,70 @@ function createRegion(host, { load, render, onStale = () => {
       clear(host);
       render(data, host);
       shown = signature;
+      failed = "";
       if (keep) host.scrollTop = top;
       if (focused) [...host.querySelectorAll("[data-id]")].find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
     } catch (err) {
       if (disposed || mine !== token) return;
-      if (keep) onStale(err);
-      else host.replaceChildren(errorState(err, () => run(false)));
+      const reason = String(err?.message ?? err) || "error";
+      if (shown !== "") {
+        stale = true;
+        onStale(err);
+        return;
+      }
+      if (reason !== failed) host.replaceChildren(errorState(err, () => run(false)));
+      failed = reason;
     }
   }
   return { reload: () => run(false), refresh: () => run(true), dispose: () => {
     disposed = true;
   } };
 }
+var FULL_REFRESH_PAGES = 5;
 function createPager({ pageSize, fetchPage }) {
   let pages = 1;
+  let loaded = 0;
+  let items = [];
+  let last = 0;
+  let epoch = 0;
   return {
     reset() {
       pages = 1;
+      loaded = 0;
+      items = [];
+      epoch += 1;
     },
     more() {
       pages += 1;
     },
     async load() {
-      const results = await Promise.all(Array.from({ length: pages }, (_, index) => fetchPage(index, pageSize)));
-      const items = results.flatMap((r) => r.items);
-      const total = results[0].total;
-      const last = results[results.length - 1].items.length;
-      return { items, total, hasMore: Number.isFinite(total) ? items.length < total && last > 0 : last >= pageSize, first: results[0].extra };
+      const want = pages;
+      const mine = epoch;
+      const all = want <= FULL_REFRESH_PAGES;
+      const indexes = Array.from({ length: want }, (_, index) => index).filter((index) => all || index === 0 || index >= loaded);
+      const results = await Promise.all(indexes.map((index) => fetchPage(index, pageSize)));
+      const [first, ...rest] = results.map((r) => r.items);
+      const merged = all ? uniqueById([...first, ...rest.flat()]) : uniqueById([...first, ...items, ...rest.flat()]);
+      const lastCount = indexes[indexes.length - 1] === want - 1 ? results[results.length - 1].items.length : last;
+      if (mine === epoch) {
+        items = merged;
+        loaded = want;
+        last = lastCount;
+      }
+      const { total, extra } = results[0];
+      return { items: merged, total, hasMore: Number.isFinite(total) ? merged.length < total && lastCount > 0 : lastCount >= pageSize, first: extra };
     }
   };
+}
+function uniqueById(rows) {
+  const seen = /* @__PURE__ */ new Set();
+  return rows.filter((row2) => {
+    const id = row2?.id;
+    if (id === void 0 || id === null || id === "") return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 function moreButton(onMore, label = "加载更多") {
   return el("div", { class: "ax-more" }, [button(label, onMore, { variant: "ghost" })]);
@@ -2282,14 +2325,30 @@ var VIEWS4 = [
 ];
 var POLL_MS = 1e4;
 var FULL_EVERY = 6;
-function mountWorkspace(root, api, host) {
+function mountWorkspace(root, rpc, host) {
   const saved = host.getState?.() ?? {};
   const state = { view: "tasks", scope: "", taskId: "", tab: "progress", progressView: "feed", assetView: "list", draft: {}, ...saved };
-  const conn = { info: null, error: null, stale: null };
+  const conn = { info: null, error: null, offline: null, stale: null };
   let current = null;
   let disposed = false;
   let ticks = 0;
+  const api = {
+    ...rpc,
+    async callMCP(...args) {
+      try {
+        const result = await rpc.callMCP(...args);
+        conn.offline = null;
+        renderStatus();
+        return result;
+      } catch (err) {
+        if (explainError(err).connection) conn.offline = err;
+        renderStatus();
+        throw err;
+      }
+    }
+  };
   const topbar = el("header", { class: "ax-topbar" });
+  const status = el("div", { class: "ax-conn" });
   const body = el("div", { class: "ax-body" });
   const shell = el("div", { class: "ax-shell" }, [topbar, body]);
   root.append(shell);
@@ -2301,8 +2360,9 @@ function mountWorkspace(root, api, host) {
     toast: (message) => showToast(root, message),
     fail: (err) => showToast(root, errorLine(err), "danger"),
     onStale: (err) => {
+      if (err && explainError(err).connection) return;
       conn.stale = err;
-      renderTopbar();
+      renderStatus();
     },
     openTask,
     async askAgent(text) {
@@ -2337,6 +2397,7 @@ function mountWorkspace(root, api, host) {
   function showView() {
     current?.dispose?.();
     current = null;
+    conn.stale = null;
     clear(body);
     if (conn.error) {
       body.append(el("div", { class: "ax-blocked" }, [errorState(conn.error, () => void connect())]));
@@ -2346,10 +2407,7 @@ function mountWorkspace(root, api, host) {
     current = (VIEWS4.find((view) => view.id === state.view) ?? VIEWS4[0]).mount(ctx, body);
   }
   function renderTopbar() {
-    const problem = conn.error ?? conn.stale;
-    const label = problem ? explainError(problem).title : conn.info ? "已连接" : "正在连接";
-    const tone = problem ? "is-danger" : conn.info ? "is-ok" : "";
-    const detail = conn.info ? [conn.info.base_url, conn.info.health?.version && `版本 ${conn.info.health.version}`].filter(Boolean).join(" · ") : label;
+    renderStatus();
     topbar.replaceChildren(
       tabs(VIEWS4, state.view, (id) => {
         if (id === "tasks" && state.view === "tasks") state.taskId = "";
@@ -2357,14 +2415,21 @@ function mountWorkspace(root, api, host) {
         ctx.persist();
         showView();
       }, { label: "ARTEX 协同", className: "ax-nav" }),
-      el("div", { class: "ax-conn", title: detail }, [el("span", { class: `ax-dot ${tone}` }), el("span", { class: "ax-conn-label", text: label })]),
+      status,
       iconButton("refresh", "刷新", () => void refreshAll())
     );
   }
+  function renderStatus() {
+    const problem = conn.error ?? conn.offline ?? conn.stale;
+    const label = problem ? explainError(problem).title : conn.info ? "已连接" : "正在连接";
+    const tone = problem ? "is-danger" : conn.info ? "is-ok" : "";
+    status.title = conn.info ? [conn.info.base_url, conn.info.health?.version && `版本 ${conn.info.health.version}`].filter(Boolean).join(" · ") : label;
+    if (status.textContent !== label) status.replaceChildren(el("span", { class: `ax-dot ${tone}` }), el("span", { class: "ax-conn-label", text: label }));
+  }
   async function refreshAll() {
-    conn.stale = null;
     if (conn.error) return connect();
-    renderTopbar();
+    conn.stale = null;
+    renderStatus();
     current?.refresh?.({ full: true });
   }
   async function tick() {
@@ -2379,15 +2444,9 @@ function mountWorkspace(root, api, host) {
       if (!disposed) await connect();
       return;
     }
-    conn.stale = null;
-    await current?.refresh?.({ full: ticks % FULL_EVERY === 0 });
-    if (!disposed) renderStatusOnly();
-  }
-  function renderStatusOnly() {
-    if (conn.stale) return;
-    topbar.querySelector(".ax-dot")?.classList.replace("is-danger", "is-ok");
-    const label = topbar.querySelector(".ax-conn-label");
-    if (label && conn.info) label.textContent = "已连接";
+    const full = ticks % FULL_EVERY === 0;
+    if (full) conn.stale = null;
+    current?.refresh?.({ full });
   }
   const timer = setInterval(() => void tick(), POLL_MS);
   void connect();
