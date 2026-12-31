@@ -57,7 +57,7 @@ export const NODE_TYPE = {
 };
 
 export const ASSET_TYPE = {
-  root_domain: "主域名", subdomain: "子域名", domain: "域名", ip: "IP", service: "服务", app: "应用", endpoint: "接口", url: "网址",
+  company: "组织", root_domain: "主域名", subdomain: "子域名", domain: "域名", ip: "IP", service: "服务", app: "应用", endpoint: "接口", url: "网址",
 };
 
 export const EVIDENCE_ROLE = { proof: "证明", control: "对照", evidence: "证据", request: "请求", baseline: "基线" };

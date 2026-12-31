@@ -181,7 +181,7 @@ func (a *artexContractServer) registerGraphAndEvidenceRoutes(mux *http.ServeMux)
 	mux.HandleFunc("GET /api/assets/counts", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"subdomain": 2}) })
 	mux.HandleFunc("GET /api/tasks/{id}/intent-assets", func(w http.ResponseWriter, _ *http.Request) { writeTestJSON(w, 200, map[string]any{"assets": []any{}}) })
 	mux.HandleFunc("GET /api/tasks/{id}/coverage", func(w http.ResponseWriter, _ *http.Request) {
-		writeTestJSON(w, 200, map[string]any{"enabled": true, "pct": 75})
+		writeTestJSON(w, 200, map[string]any{"enabled": true, "pct": 0.75, "tested": 3, "denominator": 4})
 	})
 	mux.HandleFunc("GET /api/tasks/{id}/coverage-graph", func(w http.ResponseWriter, _ *http.Request) {
 		writeTestJSON(w, 200, map[string]any{"nodes": []any{}, "edges": []any{}})

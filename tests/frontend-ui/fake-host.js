@@ -46,8 +46,8 @@ const RETESTS = {
 };
 
 const INTENTS = [
-  { id: 41, type: "intent", payload: "用两个测试账号交叉访问订单、地址和发票接口", state: "done" },
-  { id: 42, type: "intent", payload: "检查密码重置令牌的有效期和复用", state: "running" },
+  { id: 41, type: "intent", payload: JSON.stringify({ summary: "用两个测试账号交叉访问订单、地址和发票接口", vulnclass: "idor" }), state: "done" },
+  { id: 42, type: "intent", payload: JSON.stringify({ summary: "检查密码重置令牌的有效期和复用", vulnclass: "auth" }), state: "running" },
   { id: 43, type: "intent", payload: "枚举 /api/admin 下未授权可达的接口", state: "open" },
 ];
 
@@ -167,9 +167,27 @@ export function createFakeHost({ scenario = "normal", state, tasks, report = REP
     "xsec.artex.findings.list": (p) => {
       const pool = p.task_id ? FINDINGS[p.task_id] ?? [] : Object.values(FINDINGS).flat();
       if (p.view === "stats") return { total: pool.length, critical: 0, high: 3, medium: 1, low: 2 };
-      const items = pool.filter((f) => !p.severity || f.severity === p.severity).filter((f) => !p.query || f.name.includes(p.query));
-      if (p.view === "groups") return { items: [{ name: "IDOR", vulnclass: "IDOR", count: 2, severity: "high" }, { name: "配置", vulnclass: "配置", count: 2, severity: "low" }] };
-      if (p.view === "asset_tree") return { items: [{ asset: "portal.example.com", count: 3, severity: "high" }] };
+      const scoped = p.asset_scope === "a:501" ? (FINDINGS[12] ?? []) : pool;
+      const items = scoped
+        .filter((f) => !p.severity || f.severity === p.severity)
+        .filter((f) => !p.query || f.name.includes(p.query));
+      if (p.view === "groups") {
+        return {
+          items: [
+            { task_id: 12, task_name: "", task_description: "客户门户授权测试", task_status: "running", count: 3, critical: 0, high: 2, medium: 1, low: 0, last_found_at: at(9) },
+            { task_id: 11, task_name: "订单接口复核", task_description: "只测 order.example.com", task_status: "done", count: 3, critical: 0, high: 1, medium: 0, low: 2, last_found_at: at(60 * 25) },
+          ],
+          total: 2,
+        };
+      }
+      if (p.view === "asset_tree") {
+        return {
+          nodes: [
+            { key: "c:1", kind: "company", label: "示例客户", total: 6, critical: 0, high: 3, medium: 1, low: 2, last_found_at: at(9) },
+            { key: "a:501", parent: "c:1", kind: "subdomain", label: "portal.example.com", total: 3, critical: 0, high: 2, medium: 1, low: 0, last_found_at: at(9) },
+          ],
+        };
+      }
       return { items, total: items.length };
     },
     "xsec.artex.findings.detail": (p) => {
@@ -191,7 +209,7 @@ export function createFakeHost({ scenario = "normal", state, tasks, report = REP
     "xsec.artex.retests.trigger": () => ({ retest: { id: 9, status: "running" }, created: true }),
     "xsec.artex.assets.list": (p) => ({ assets: { assets: ASSETS.filter((a) => !p.type || a.type === p.type), total: 5 }, counts: { subdomain: 1, endpoint: 3, service: 1 } }),
     "xsec.artex.tasks.coverage-graph": (p) => ({
-      coverage: { enabled: true, pct: 60, tested: 3, denominator: 5 },
+      coverage: { enabled: true, pct: 0.6, tested: 3, denominator: 5 },
       graph: {
         nodes: ASSETS.map((a) => ({ key: `a:${a.id}`, asset_id: a.id, type: a.type, label: a.url ?? a.domain ?? a.ip, tested: a.tested, in_scope: true })),
         edges: ASSETS.slice(1).map((a) => ({ src: "a:501", dst: `a:${a.id}` })),
@@ -210,8 +228,18 @@ export function createFakeHost({ scenario = "normal", state, tasks, report = REP
       execution: { steps: [{ seq: 288, kind: "tool_call", summary: "shell_exec rm -rf /tmp/export" }] },
     }),
     "xsec.artex.conversations.list": () => ({
-      conversations: { conversations: [{ id: 55, title: "对比两次订单接口测试的差异", agent_key: "auto" }, { id: 54, title: "整理弱口令检查清单", agent_key: "pentest" }] },
-      agents: { agents: [{ key: "auto", name: "自动选择" }, { key: "pentest", name: "渗透测试" }, { key: "reporter", name: "报告" }] },
+      conversations: { conversations: [
+        { id: 70, title: "工具触发 · report_finding · task#12", agent_key: "reporter", updated_at: at(1) },
+        { id: 69, title: "Tool trigger · report_finding · task#11", agent_key: "reporter", updated_at: at(2) },
+        { id: 55, title: "对比两次订单接口测试的差异", agent_key: "auto", updated_at: at(10) },
+        { id: 54, title: "整理弱口令检查清单", agent_key: "pentest", updated_at: at(30) },
+      ] },
+      agents: { agents: [
+        { key: "planner", name: "规划", role: "planner", enabled: true },
+        { key: "auto", name: "自动选择", role: "assistant", enabled: true },
+        { key: "pentest", name: "渗透测试", role: "assistant", enabled: true },
+        { key: "reporter", name: "报告", role: "assistant", enabled: true },
+      ] },
     }),
     "xsec.artex.conversations.messages": () => ({ items: [
       { seq: 1, kind: "user", summary: "对比任务 11 和 12 在订单接口上的结论。" },

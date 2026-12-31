@@ -52,7 +52,7 @@ func (s *Server) explorationDefs() []toolDef {
 		{
 			tool: &mcpsdk.Tool{
 				Name:        "artex_task_coverage_graph",
-				Description: "读取指定任务的资产覆盖率、资产覆盖图，以及可选单资产节点的反查关联（意图/事实/发现）",
+				Description: "读取指定任务的资产覆盖率（coverage.pct 为 0~1 比例值）、资产覆盖图，以及可选单资产节点的反查关联（意图/事实/发现）",
 				InputSchema: objSchema(map[string]any{
 					"task_id":  strProp("ARTEX 任务 ID"),
 					"asset_id": intProp("可选资产 ID；传入时额外反查该资产关联的意图、事实与发现"),

@@ -127,7 +127,7 @@ function select(options, value, onChange, { label }) {
   node.value = value;
   return node;
 }
-function searchInput(value, onSearch, { label }) {
+function searchInput(value, onSearch, { label, live = false } = {}) {
   const input = el("input", {
     class: "ax-input",
     type: "search",
@@ -137,12 +137,19 @@ function searchInput(value, onSearch, { label }) {
     onKeydown: (event) => {
       if (event.key === "Enter" && !event.isComposing) onSearch(input.value.trim());
     },
+    onInput: live ? () => onSearch(input.value.trim()) : void 0,
     // 点输入框里的清除按钮时，WebKit 和 Chromium 发 search 事件。
     onSearch: () => {
       if (input.value === "") onSearch("");
     }
   });
   return el("div", { class: "ax-search" }, [icon("search", 15), input]);
+}
+function chip(label, onRemove, { removeLabel = `清除${label}` } = {}) {
+  return el("span", { class: "ax-chip" }, [
+    el("span", { class: "ax-chip-text", text: label, title: label }),
+    el("button", { type: "button", class: "ax-chip-x", "aria-label": removeLabel, title: removeLabel, onClick: onRemove }, [icon("close", 12)])
+  ]);
 }
 function emptyState(title, { detail = "", action = null } = {}) {
   return el("div", { class: "ax-empty" }, [el("div", { class: "ax-empty-title", text: title }), detail && el("div", { text: detail }), action]);
@@ -273,6 +280,7 @@ var NODE_TYPE = {
   digest: { label: "小结", icon: "note" }
 };
 var ASSET_TYPE = {
+  company: "组织",
   root_domain: "主域名",
   subdomain: "子域名",
   domain: "域名",
@@ -440,20 +448,6 @@ function retestOutcome(retest) {
 }
 function latestRetest(retests) {
   return listOf(retests, "retests").reduce((best, item) => !best || Number(item.id) > Number(best.id) ? item : best, null);
-}
-function normalizeGroups(result) {
-  return listOf(result, "items", "groups", "tree", "assets").map((group) => {
-    const children = listOf(group, "findings", "items", "children");
-    return {
-      raw: group,
-      id: String(group.key || group.vulnclass || group.asset || group.host || group.name || group.title || group.label || ""),
-      name: String(group.name || group.title || group.vulnclass || group.asset || group.label || group.host || group.key || "未分类"),
-      kind: String(group.vulnclass || ""),
-      count: Number(group.count ?? group.total ?? children.length),
-      severity: severityKey(group.severity || group.max_severity),
-      children
-    };
-  });
 }
 function assetValue(asset) {
   if (asset.url) return asset.url;
@@ -931,63 +925,332 @@ function openStep(ctx, step, loadDetail) {
   }, { fresh: true });
 }
 
+// frontend-src/view-models.js
+var PERCENT_SCALE = 100;
+var TRIGGER_TITLE_RE = /^(?:工具触发|Tool trigger)\s*[·:]/i;
+var TASK_REF_RE = /\btask#(\d+)\b/i;
+var INTENT_STATE_RANK = {
+  running: 0,
+  claimed: 0,
+  exploring: 0,
+  active: 0,
+  open: 1,
+  pending: 1,
+  queued: 1,
+  paused: 2,
+  blocked: 2,
+  done: 3,
+  completed: 3,
+  closed: 3,
+  failed: 4,
+  error: 4
+};
+function normalizeCoverage(cov) {
+  if (cov?.enabled === false) {
+    return { enabled: false, pct: null, rounded: null, tested: NaN, total: NaN };
+  }
+  const tested = Number(cov?.tested ?? NaN);
+  const total = Number(cov?.denominator ?? NaN);
+  const rawPct = cov?.pct === null || cov?.pct === void 0 ? NaN : Number(cov.pct);
+  if (!Number.isFinite(rawPct)) {
+    return { enabled: true, pct: null, rounded: null, tested, total };
+  }
+  const pct = Math.max(0, Math.min(PERCENT_SCALE, rawPct * PERCENT_SCALE));
+  return { enabled: true, pct, rounded: Math.round(pct), tested, total };
+}
+function parsePayloadObject(raw) {
+  if (raw && typeof raw === "object") return raw;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function parsePayloadText(raw, fallback = "") {
+  const obj = parsePayloadObject(raw);
+  if (obj) {
+    const candidate = obj.summary || obj.text || obj.description || obj.title || obj.goal || obj.name;
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  return fallback;
+}
+function parseIntent(intent) {
+  const id = String(intent?.id ?? "");
+  const obj = parsePayloadObject(intent?.payload);
+  const summary = parsePayloadText(intent?.payload, String(intent?.summary || "子任务"));
+  const stateKey = String(intent?.state || "open").toLowerCase();
+  return {
+    raw: intent,
+    id,
+    key: `intent:${id}`,
+    summary,
+    vulnclass: String(obj?.vulnclass || intent?.vulnclass || "").trim(),
+    stateKey,
+    status: lookup(NODE_STATE, stateKey),
+    priority: Number(intent?.priority ?? 0),
+    ts: intent?.ts || intent?.created_at || ""
+  };
+}
+function sortIntents(intents) {
+  const rank = (it) => INTENT_STATE_RANK[it.stateKey] ?? 5;
+  return [...intents].sort((a, b) => rank(a) - rank(b) || Number(b.id) - Number(a.id));
+}
+function normalizeFindingGroups(result) {
+  const rows = listOf(result, "items", "groups");
+  return rows.map((group) => {
+    const taskId = group?.task_id !== void 0 && group?.task_id !== null && String(group.task_id).trim() !== "" ? String(group.task_id).trim() : "";
+    const vulnclass = String(group?.vulnclass || "").trim();
+    const name = String(
+      group?.task_name || group?.task_description || (taskId ? `任务 #${taskId}` : "") || group?.name || group?.title || vulnclass || ""
+    ).trim();
+    if (!name) {
+      throw new Error("发现分组返回缺少任务或类别标识字段");
+    }
+    const counts = severityCounts(group);
+    const totalFromCounts = counts.reduce((sum, item) => sum + item.count, 0);
+    return {
+      raw: group,
+      id: taskId ? `task:${taskId}` : vulnclass || name,
+      taskId,
+      vulnclass,
+      name,
+      status: group?.task_status ? lookup(TASK_STATUS, group.task_status) : null,
+      counts,
+      severity: counts[0]?.key || severityKey(group?.severity || group?.max_severity),
+      count: Number(group?.count ?? group?.total ?? totalFromCounts),
+      time: group?.last_found_at || group?.updated_at || ""
+    };
+  });
+}
+function normalizeAssetTree(result) {
+  const rawNodes = listOf(result, "nodes", "tree", "items", "assets");
+  const byKey = /* @__PURE__ */ new Map();
+  const normalized = rawNodes.map((node) => {
+    const key = String(node?.key || "").trim();
+    const label = String(node?.label || node?.asset || node?.name || key).trim();
+    if (!key || !label) {
+      throw new Error("资产树返回节点缺少 key 或 label 字段");
+    }
+    const counts = severityCounts(node);
+    const item = {
+      raw: node,
+      key,
+      parent: String(node?.parent || "").trim(),
+      kind: String(node?.kind || node?.type || "").trim(),
+      label,
+      selfCount: Number(node?.self ?? 0),
+      count: Number(node?.total ?? node?.count ?? counts.reduce((sum, c) => sum + c.count, 0)),
+      counts,
+      severity: counts[0]?.key || severityKey(node?.severity || node?.max_severity),
+      time: node?.last_found_at || node?.updated_at || "",
+      children: []
+    };
+    byKey.set(key, item);
+    return item;
+  });
+  const roots = [];
+  for (const node of normalized) {
+    if (node.parent && byKey.has(node.parent) && node.parent !== node.key) {
+      byKey.get(node.parent).children.push(node);
+    } else {
+      roots.push(node);
+    }
+  }
+  return roots;
+}
+function isTriggeredConversation(conv) {
+  if (conv?.trigger || conv?.source === "trigger" || conv?.kind === "trigger") return true;
+  return TRIGGER_TITLE_RE.test(String(conv?.title || "").trim());
+}
+function normalizeConversations(data) {
+  const rawAgents = listOf(data?.agents, "agents", "items");
+  const agentLabels = new Map(rawAgents.map((a) => [String(a.key), String(a.name || a.key)]));
+  const chatAgents = rawAgents.filter((a) => a?.enabled !== false && (!a?.role || a.role === "assistant")).map((a) => ({ value: String(a.key), label: String(a.name || a.key) }));
+  const items = listOf(data?.conversations, "conversations", "items").map((c) => {
+    const id = String(c.id);
+    const title = String(c.title || `对话 ${id}`).trim();
+    const agentKey = String(c.agent_key || "");
+    const taskMatch = title.match(TASK_REF_RE);
+    const updatedAt = c.updated_at || c.created_at || "";
+    return {
+      raw: c,
+      id,
+      title,
+      agentKey,
+      agentLabel: agentLabels.get(agentKey) || agentKey,
+      triggered: isTriggeredConversation(c),
+      taskId: taskMatch ? taskMatch[1] : "",
+      pinned: Boolean(c.pinned),
+      running: Boolean(c.running),
+      updatedAt,
+      sortTime: parseTime(updatedAt)?.getTime() ?? 0
+    };
+  });
+  items.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.sortTime - a.sortTime || Number(b.id) - Number(a.id));
+  return { conversations: items, agents: chatAgents };
+}
+
 // frontend-src/task-sessions.js
+var BASE_SESSIONS = [
+  { id: "main", label: "主 Agent" },
+  { id: "plan", label: "规划" }
+];
+var WORKER_FILTERS = [
+  { id: "all", label: "全部" },
+  { id: "active", label: "进行中" },
+  { id: "done", label: "已完成" }
+];
+var ACTIVE_STATES = /* @__PURE__ */ new Set(["running", "claimed", "exploring", "active", "open", "pending", "queued"]);
+var DONE_STATES = /* @__PURE__ */ new Set(["done", "completed", "closed", "failed", "error"]);
+var WORKER_BATCH = 50;
 function mountSessions(ctx, host) {
   const taskId = ctx.task().id;
-  let sessions = [];
-  let active = "main";
-  let chat = null;
-  const bar = el("div", { class: "ax-toolbar" });
+  const state = { mainStatus: lookup(NODE_STATE, "idle"), intents: [], active: "main", chat: null };
+  const bar = el("div", { class: "ax-session-bar" });
   const body = el("div", { class: "ax-chat" });
   host.append(bar, body);
+  const open = (key) => {
+    state.active = key;
+    renderSessionBar(bar, { state, onSelect: open, onPickWorker: () => openWorkerPicker(ctx, state, open) });
+    state.chat?.dispose();
+    state.chat = mountChat(ctx, body, buildSessionChat(ctx, { taskId, key, onBackMain: () => open("main") }));
+  };
   const region = createRegion(bar, {
     rows: 1,
     load: () => ctx.api.callMCP("xsec.artex.tasks.sessions.list", { task_id: taskId }),
     render(data) {
-      sessions = [
-        { key: "main", label: "主 Agent", status: lookup(NODE_STATE, data?.chat_status?.running ? "running" : "idle") },
-        { key: "plan", label: "规划" },
-        ...listOf(data?.intents, "items", "intents").map((it) => ({ key: `intent:${it.id}`, label: `#${it.id} ${it.payload || it.summary || "子任务"}`, status: lookup(NODE_STATE, it.state) }))
-      ];
-      renderBar();
+      state.mainStatus = lookup(NODE_STATE, data?.chat_status?.running ? "running" : "idle");
+      state.intents = sortIntents(listOf(data?.intents, "items", "intents").map(parseIntent));
+      renderSessionBar(bar, { state, onSelect: open, onPickWorker: () => openWorkerPicker(ctx, state, open) });
     },
     onStale: ctx.onStale
   });
-  function renderBar() {
-    const current = sessions.find((s) => s.key === active) ?? sessions[0];
-    redraw(bar, [
-      select(sessions.map((s) => ({ value: s.key, label: s.label })), current.key, open, { label: "会话" }),
-      current.status ? statusBadge(current.status) : ""
-    ]);
-  }
-  function open(key) {
-    active = key;
-    renderBar();
-    chat?.dispose();
-    const writable = key === "main";
-    chat = mountChat(ctx, body, {
-      loadPage: async (before, limit) => {
-        const result = await ctx.api.callMCP("xsec.artex.tasks.sessions.messages", { task_id: taskId, session: key, before: before || void 0, limit });
-        return bySeq(listOf(result?.history ?? result, "items"));
-      },
-      loadDetail: async (step) => (await ctx.api.callMCP("xsec.artex.tasks.sessions.messages", { task_id: taskId, seq: Number(step.seq ?? step.id) }))?.detail,
-      send: writable ? (message) => ctx.api.callMCP("xsec.artex.tasks.main-message.send", { task_id: taskId, message }) : null,
-      placeholder: "给主 Agent 补充说明",
-      emptyText: "还没有记录",
-      draftKey: `task:${taskId}`,
-      footer: el("div", { class: "ax-composer is-note" }, [el("span", { class: "ax-muted", text: "子任务只能查看" }), button("给主 Agent 发消息", () => open("main"))])
-    });
-  }
   void region.reload().then(() => open("main"));
   return {
     refresh({ full } = {}) {
       if (full && !bar.contains(document.activeElement)) void region.refresh();
-      void chat?.refresh();
+      void state.chat?.refresh();
     },
     dispose() {
       region.dispose();
-      chat?.dispose();
+      state.chat?.dispose();
     }
+  };
+}
+function renderSessionBar(bar, { state, onSelect, onPickWorker }) {
+  const activeWorker = state.intents.find((it) => it.key === state.active);
+  const runningCount = state.intents.filter((it) => it.stateKey === "running").length;
+  const workerLabel = state.intents.length === 0 ? "子任务" : runningCount > 0 ? `子任务 ${runningCount}/${state.intents.length}` : `子任务 ${state.intents.length}`;
+  redraw(bar, [
+    tabs(BASE_SESSIONS, activeWorker ? "" : state.active, onSelect, { label: "任务会话", className: "ax-seg" }),
+    state.active === "main" ? statusBadge(state.mainStatus) : "",
+    state.intents.length > 0 ? button(workerLabel, onPickWorker, { variant: activeWorker ? "primary" : "" }) : "",
+    activeWorker ? el("span", { class: "ax-session-current" }, [
+      el("strong", { text: `#${activeWorker.id} ${activeWorker.summary}`, title: activeWorker.summary }),
+      statusBadge(activeWorker.status)
+    ]) : ""
+  ]);
+}
+function openWorkerPicker(ctx, state, onSelect) {
+  let scope = "all";
+  let query = "";
+  let shown = WORKER_BATCH;
+  ctx.drawer.open(`子任务会话（${state.intents.length}）`, (host) => {
+    const controls = el("div", { class: "ax-session-pick" });
+    const list2 = el("div");
+    host.append(controls, list2);
+    const paintList = () => {
+      clear(list2);
+      const matched = filterWorkers(state.intents, scope, query);
+      if (matched.length === 0) {
+        list2.append(emptyState(query ? "没有匹配的子任务" : "这个状态下没有子任务"));
+        return;
+      }
+      const visible = matched.slice(0, shown);
+      list2.append(el("div", { class: "ax-rows" }, visible.map((it) => workerRow(it, state.active, () => {
+        ctx.drawer.close();
+        onSelect(it.key);
+      }))));
+      if (matched.length > visible.length) {
+        list2.append(moreButton(() => {
+          shown += WORKER_BATCH;
+          paintList();
+        }, `加载更多（剩余 ${matched.length - visible.length}）`));
+      }
+    };
+    const paintControls = () => {
+      const counts = {
+        all: state.intents.length,
+        active: state.intents.filter((it) => ACTIVE_STATES.has(it.stateKey)).length,
+        done: state.intents.filter((it) => DONE_STATES.has(it.stateKey)).length
+      };
+      controls.replaceChildren(
+        tabs(WORKER_FILTERS.map((f) => ({ ...f, count: counts[f.id] })), scope, (next) => {
+          scope = next;
+          shown = WORKER_BATCH;
+          paintControls();
+          paintList();
+        }, { label: "子任务状态", className: "ax-seg" }),
+        searchInput(query, (next) => {
+          query = next;
+          shown = WORKER_BATCH;
+          paintList();
+        }, { label: "搜索子任务", live: true })
+      );
+    };
+    paintControls();
+    paintList();
+  });
+}
+function filterWorkers(intents, scope, query) {
+  const needle = query.toLowerCase();
+  return intents.filter((it) => {
+    if (scope === "active" && !ACTIVE_STATES.has(it.stateKey)) return false;
+    if (scope === "done" && !DONE_STATES.has(it.stateKey)) return false;
+    if (!needle) return true;
+    return `${it.id} ${it.vulnclass} ${it.summary}`.toLowerCase().includes(needle);
+  });
+}
+function workerRow(intent, activeKey, onChoose) {
+  return el("button", {
+    type: "button",
+    class: "ax-row",
+    "data-id": intent.key,
+    "aria-current": intent.key === activeKey ? "true" : void 0,
+    onClick: onChoose
+  }, [
+    el("span", { class: "ax-row-main" }, [
+      el("span", { class: "ax-row-title is-clamp2", text: intent.summary, title: intent.summary }),
+      subline([
+        `#${intent.id}`,
+        intent.vulnclass && badge(intent.vulnclass),
+        intent.ts && el("span", { title: formatTime(intent.ts), text: relativeTime(intent.ts) })
+      ])
+    ]),
+    statusBadge(intent.status)
+  ]);
+}
+function buildSessionChat(ctx, { taskId, key, onBackMain }) {
+  const writable = key === "main";
+  return {
+    loadPage: async (before, limit) => {
+      const result = await ctx.api.callMCP("xsec.artex.tasks.sessions.messages", { task_id: taskId, session: key, before: before || void 0, limit });
+      return bySeq(listOf(result?.history ?? result, "items"));
+    },
+    loadDetail: async (step) => (await ctx.api.callMCP("xsec.artex.tasks.sessions.messages", { task_id: taskId, seq: Number(step.seq ?? step.id) }))?.detail,
+    send: writable ? (message) => ctx.api.callMCP("xsec.artex.tasks.main-message.send", { task_id: taskId, message }) : null,
+    placeholder: "给主 Agent 补充说明",
+    emptyText: "还没有记录",
+    draftKey: `task:${taskId}`,
+    footer: el("div", { class: "ax-composer is-note" }, [
+      el("span", { class: "ax-muted", text: "子任务只能查看" }),
+      button("给主 Agent 发消息", onBackMain)
+    ])
   };
 }
 function bySeq(items) {
@@ -996,77 +1259,208 @@ function bySeq(items) {
 
 // frontend-src/conversations-view.js
 var NEW = "0";
+var DEFAULT_AGENT = "auto";
+var LIST_BATCH = 50;
+var SCOPE_MINE = "mine";
+var SCOPE_TRIGGERED = "triggered";
 function mountConversations(ctx, host) {
-  let conversations = [];
-  let agents = [];
-  let active = "";
-  let agent = "auto";
-  let chat = null;
-  const bar = el("div", { class: "ax-toolbar" });
-  const body = el("div", { class: "ax-chat" });
-  host.append(el("div", { class: "ax-page" }, [bar, body]));
-  const region = createRegion(bar, {
-    rows: 1,
+  const ui = {
+    conversations: [],
+    agents: [],
+    scope: ctx.state.conversationScope === SCOPE_TRIGGERED ? SCOPE_TRIGGERED : SCOPE_MINE,
+    active: ctx.state.conversationId || "",
+    agent: DEFAULT_AGENT,
+    query: "",
+    shown: LIST_BATCH,
+    narrowChat: false,
+    chat: null
+  };
+  const listHead = el("div", { class: "ax-list-head" });
+  const listBody = el("div", { class: "ax-scroll" });
+  const chatHead = el("div", { class: "ax-chat-head" });
+  const chatBody = el("div", { class: "ax-chat" });
+  const split = el("div", { class: "ax-split is-chat" }, [
+    el("aside", { class: "ax-side" }, [listHead, listBody]),
+    el("div", { class: "ax-detail" }, [chatHead, chatBody])
+  ]);
+  host.append(split);
+  const actions = createActions({ ctx, ui, split, listHead, listBody, chatHead, chatBody });
+  const region = createRegion(listBody, {
     load: () => ctx.api.callMCP("xsec.artex.conversations.list", { include_agents: true }),
-    render(data) {
-      conversations = listOf(data?.conversations, "conversations", "items").map((c) => ({ id: String(c.id), title: c.title || `对话 ${c.id}`, agent: c.agent_key }));
-      agents = listOf(data?.agents, "agents", "items").map((a) => ({ value: a.key, label: a.name || a.key }));
-      if (!agents.some((a) => a.value === agent) && agents.length > 0) agent = agents[0].value;
-      if (!active) open(conversations[0]?.id ?? NEW);
-      else renderBar();
-    },
+    render: (data) => actions.onLoaded(data),
     onStale: ctx.onStale
   });
-  function renderBar() {
-    const options = conversations.map((c) => ({ value: c.id, label: c.title }));
-    if (active === NEW) options.unshift({ value: NEW, label: "新对话" });
-    redraw(bar, [
-      select(options, active, open, { label: "对话" }),
-      active === NEW && agents.length > 1 ? select(agents, agent, (value) => {
-        agent = value;
-      }, { label: "由谁回答" }) : "",
-      el("span", { class: "ax-spacer" }),
-      active === NEW ? "" : button("新对话", () => open(NEW), { iconName: "plus" })
-    ]);
-  }
-  function open(id) {
-    active = id;
-    renderBar();
-    chat?.dispose();
-    chat = mountChat(ctx, body, {
-      loadPage: async (before, limit) => {
-        if (id === NEW) return [];
-        const result = await ctx.api.callMCP("xsec.artex.conversations.messages", { conversation_id: Number(id), before: before || void 0, limit });
-        return bySeq(listOf(result, "items", "messages"));
-      },
-      loadDetail: (step) => ctx.api.callMCP("xsec.artex.conversations.messages", { conversation_id: Number(id), seq: Number(step.seq) }),
-      send: async (message) => {
-        const sent = await ctx.api.callMCP("xsec.artex.conversations.send", {
-          conversation_id: id === NEW ? void 0 : Number(id),
-          agent_key: id === NEW ? agent : void 0,
-          message
-        });
-        if (id !== NEW || !sent?.conversation_id) return;
-        active = String(sent.conversation_id);
-        delete ctx.state.messages?.[`conversation:${NEW}`];
-        await region.refresh();
-        open(active);
-      },
-      placeholder: "给 ARTEX 发消息",
-      emptyText: id === NEW ? "问 ARTEX 任何跨任务的问题，例如对比两次测试的结论" : "这个对话还没有消息",
-      draftKey: `conversation:${id}`
-    });
-  }
+  actions.setRegion(region);
   void region.reload();
   return {
     refresh({ full } = {}) {
-      if (full && !bar.contains(document.activeElement)) void region.refresh();
-      void chat?.refresh();
+      if (full && !listHead.contains(document.activeElement)) void region.refresh();
+      void ui.chat?.refresh();
     },
     dispose() {
       region.dispose();
-      chat?.dispose();
+      ui.chat?.dispose();
     }
+  };
+}
+function createActions({ ctx, ui, split, listHead, listBody, chatHead, chatBody }) {
+  let region = null;
+  const paintAll = () => {
+    split.classList.toggle("has-task", ui.narrowChat);
+    renderSidebarHead(listHead, { ui, onScope, onSearch, onNew: () => open(NEW, { enterNarrow: true }) });
+    renderSidebarList(listBody, { ui, onOpen: (id) => open(id, { enterNarrow: true }), onMore });
+    renderChatHeader(chatHead, { ui, onBack: () => {
+      ui.narrowChat = false;
+      split.classList.remove("has-task");
+    }, onAgent: (v) => {
+      ui.agent = v;
+    } });
+  };
+  const onScope = (scope) => {
+    ui.scope = scope;
+    ui.shown = LIST_BATCH;
+    ctx.state.conversationScope = scope;
+    ctx.persist();
+    console.info("artex.conversations.scope", { scope });
+    paintAll();
+  };
+  const onSearch = (query) => {
+    ui.query = query;
+    ui.shown = LIST_BATCH;
+    renderSidebarList(listBody, { ui, onOpen: (id) => open(id, { enterNarrow: true }), onMore });
+  };
+  const onMore = () => {
+    ui.shown += LIST_BATCH;
+    renderSidebarList(listBody, { ui, onOpen: (id) => open(id, { enterNarrow: true }), onMore });
+  };
+  const open = (id, { enterNarrow = false } = {}) => {
+    ui.active = id;
+    if (enterNarrow) ui.narrowChat = true;
+    ctx.state.conversationId = id === NEW ? "" : id;
+    ctx.persist();
+    paintAll();
+    ui.chat?.dispose();
+    ui.chat = mountChat(ctx, chatBody, buildChatOptions({ ctx, ui, id, onCreated: async (createdId) => {
+      ui.scope = SCOPE_MINE;
+      ui.active = createdId;
+      ctx.state.conversationScope = SCOPE_MINE;
+      ctx.state.conversationId = createdId;
+      ctx.persist();
+      await region?.refresh();
+      open(createdId, { enterNarrow: true });
+    } }));
+  };
+  const onLoaded = (data) => {
+    const parsed = normalizeConversations(data);
+    ui.conversations = parsed.conversations;
+    ui.agents = parsed.agents;
+    if (!ui.agents.some((a) => a.value === ui.agent) && ui.agents.length > 0) {
+      ui.agent = ui.agents.find((a) => a.value === DEFAULT_AGENT)?.value ?? ui.agents[0].value;
+    }
+    const existing = ui.active && ui.active !== NEW && ui.conversations.some((c) => c.id === ui.active);
+    if (existing) {
+      const target = ui.conversations.find((c) => c.id === ui.active);
+      if (target) ui.scope = target.triggered ? SCOPE_TRIGGERED : SCOPE_MINE;
+      paintAll();
+      if (!ui.chat) open(ui.active);
+      return;
+    }
+    const mine = ui.conversations.filter((c) => !c.triggered);
+    ui.scope = SCOPE_MINE;
+    open(mine[0]?.id ?? NEW);
+  };
+  return { setRegion: (r) => {
+    region = r;
+  }, onLoaded };
+}
+function renderSidebarHead(host, { ui, onScope, onSearch, onNew }) {
+  const mineCount = ui.conversations.filter((c) => !c.triggered).length;
+  const triggeredCount = ui.conversations.length - mineCount;
+  const keepSearchFocus = host.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+  if (keepSearchFocus) return;
+  host.replaceChildren(
+    tabs(
+      [{ id: SCOPE_MINE, label: "我的对话", count: mineCount }, { id: SCOPE_TRIGGERED, label: "工具触发", count: triggeredCount }],
+      ui.scope,
+      onScope,
+      { label: "对话分类", className: "ax-seg" }
+    ),
+    button("新对话", onNew, { variant: "primary", iconName: "plus" }),
+    searchInput(ui.query, onSearch, { label: "搜索对话", live: true })
+  );
+}
+function renderSidebarList(host, { ui, onOpen, onMore }) {
+  clear(host);
+  const pool = ui.conversations.filter((c) => ui.scope === SCOPE_TRIGGERED ? c.triggered : !c.triggered);
+  const needle = ui.query.toLowerCase();
+  const matched = needle ? pool.filter((c) => `${c.title} ${c.id} ${c.taskId ? `task#${c.taskId}` : ""} ${c.agentLabel}`.toLowerCase().includes(needle)) : pool;
+  if (matched.length === 0) {
+    host.append(emptyState(
+      ui.query ? "没有匹配的对话" : ui.scope === SCOPE_MINE ? "还没有你的对话" : "还没有工具触发记录",
+      { detail: !ui.query && ui.scope === SCOPE_MINE ? "点击上方「新对话」开始提问，工具自动触发的记录已收纳到右侧分类" : "" }
+    ));
+    return;
+  }
+  const visible = matched.slice(0, ui.shown);
+  host.append(el("div", { class: "ax-rows" }, visible.map((c) => conversationRow(c, ui.active, onOpen))));
+  if (matched.length > visible.length) {
+    host.append(moreButton(onMore, `加载更多（剩余 ${matched.length - visible.length}）`));
+  }
+}
+function conversationRow(conv, activeId, onOpen) {
+  return el("button", {
+    type: "button",
+    class: "ax-row",
+    "data-id": conv.id,
+    "aria-current": conv.id === activeId ? "true" : void 0,
+    onClick: () => onOpen(conv.id)
+  }, [
+    el("span", { class: "ax-row-main" }, [
+      el("span", { class: "ax-row-title is-clamp2", text: conv.title, title: conv.title }),
+      subline([
+        conv.agentLabel,
+        conv.taskId && `任务 #${conv.taskId}`,
+        conv.updatedAt && el("span", { title: formatTime(conv.updatedAt), text: relativeTime(conv.updatedAt) })
+      ])
+    ]),
+    el("span", { class: "ax-row-end" }, [
+      conv.running ? badge("运行中", "info") : null,
+      conv.pinned ? badge("置顶") : null
+    ])
+  ]);
+}
+function renderChatHeader(host, { ui, onBack, onAgent }) {
+  const current = ui.conversations.find((c) => c.id === ui.active);
+  const title = ui.active === NEW ? "新对话" : current?.title || `对话 ${ui.active}`;
+  host.replaceChildren(
+    iconButton("back", "返回对话列表", onBack, { class: "ax-iconbtn ax-only-narrow" }),
+    el("h2", { text: title, title }),
+    ui.active === NEW && ui.agents.length > 1 ? select(ui.agents, ui.agent, onAgent, { label: "由谁回答" }) : "",
+    current?.agentLabel ? badge(current.agentLabel) : "",
+    current?.running ? badge("运行中", "info") : ""
+  );
+}
+function buildChatOptions({ ctx, ui, id, onCreated }) {
+  return {
+    loadPage: async (before, limit) => {
+      if (id === NEW) return [];
+      const result = await ctx.api.callMCP("xsec.artex.conversations.messages", { conversation_id: Number(id), before: before || void 0, limit });
+      return bySeq(listOf(result, "items", "messages"));
+    },
+    loadDetail: (step) => ctx.api.callMCP("xsec.artex.conversations.messages", { conversation_id: Number(id), seq: Number(step.seq) }),
+    send: async (message) => {
+      const sent = await ctx.api.callMCP("xsec.artex.conversations.send", {
+        conversation_id: id === NEW ? void 0 : Number(id),
+        agent_key: id === NEW ? ui.agent : void 0,
+        message
+      });
+      if (id !== NEW || !sent?.conversation_id) return;
+      delete ctx.state.messages?.[`conversation:${NEW}`];
+      await onCreated(String(sent.conversation_id));
+    },
+    placeholder: "给 ARTEX 发消息",
+    emptyText: id === NEW ? "问 ARTEX 任何跨任务的问题，例如对比两次测试的结论" : "这个对话还没有消息",
+    draftKey: `conversation:${id}`
   };
 }
 
@@ -1215,6 +1609,11 @@ var TEXT_FIELDS = [["description", "问题说明"], ["impact", "影响"], ["repr
 function severityBadge(severity) {
   return severity ? statusBadge(lookup(SEVERITY, severity)) : null;
 }
+function severityDots(counts) {
+  if (!counts || counts.length === 0) return null;
+  const text = counts.map((c) => `${lookup(SEVERITY, c.key).label} ${c.count}`).join("，");
+  return el("span", { class: "ax-sev-dots", title: text, "aria-label": text }, counts.map((c) => el("span", { class: `is-${lookup(SEVERITY, c.key).tone}` }, [String(c.count)])));
+}
 function findingList(ctx, findings, { retests = /* @__PURE__ */ new Map(), showTask = false, contextTaskId = "" } = {}) {
   return el("div", { class: "ax-rows" }, sortBySeverity(findings).map((finding) => {
     const retest = latestRetest(retests.get(finding.id));
@@ -1325,82 +1724,52 @@ function openRetest(ctx, finding) {
 }
 
 // frontend-src/findings-view.js
-var VIEWS = [{ id: "flat", label: "列表" }, { id: "groups", label: "按类型" }, { id: "asset_tree", label: "按资产" }];
+var VIEWS = [
+  { id: "flat", label: "列表" },
+  { id: "groups", label: "按任务" },
+  { id: "asset_tree", label: "按资产" }
+];
+var PAGE_SIZE = 50;
+var INDENT_PX = 18;
+var DEFAULT_OPEN_DEPTH = 1;
+var CHEVRON_SIZE = 14;
 function mountFindings(ctx, host) {
-  const filter = { view: "flat", query: "", severity: "", vulnclass: "" };
+  const filter = { view: "flat", query: "", severity: "", taskId: "", taskLabel: "", assetScope: "", assetLabel: "", vulnclass: "" };
+  const viewState = { counts: {}, expanded: /* @__PURE__ */ new Map(), treeRoots: [] };
   const bar = el("div", { class: "ax-toolbar" });
+  const chips = el("div");
   const body = el("div", { class: "ax-scroll" });
-  host.append(el("div", { class: "ax-page" }, [bar, body]));
+  host.append(el("div", { class: "ax-page" }, [bar, chips, body]));
   const pager = createPager({
-    pageSize: 50,
+    pageSize: PAGE_SIZE,
     async fetchPage(index, limit) {
-      const result = await ctx.api.callMCP("xsec.artex.findings.list", {
-        view: filter.view,
-        query: filter.query || void 0,
-        severity: filter.severity || void 0,
-        vulnclass: filter.vulnclass || void 0,
-        page: index + 1,
-        limit
-      });
-      const items = filter.view === "flat" ? listOf(result, "items") : normalizeGroups(result);
-      return { items, total: Number(result?.total ?? NaN) };
+      const result = await ctx.api.callMCP("xsec.artex.findings.list", buildParams(filter, index, limit));
+      return { items: parseViewItems(filter.view, result), total: Number(result?.total ?? NaN) };
     }
   });
+  const apply = (change) => {
+    Object.assign(filter, change);
+    pager.reset();
+    renderToolbar(bar, { filter, counts: viewState.counts, onApply: apply });
+    renderFilterChips(chips, { filter, onApply: apply });
+    void region.reload();
+  };
   const region = createRegion(body, {
     load: () => pager.load(),
-    render({ items, hasMore }, target) {
-      if (items.length === 0) target.append(emptyState(filter.query || filter.severity || filter.vulnclass ? "没有匹配的发现" : "ARTEX 还没有发现"));
-      else if (filter.view === "flat") target.append(findingList(ctx, items.map(normalizeFinding), { showTask: true }));
-      else target.append(el("div", { class: "ax-rows" }, items.map(groupRow)));
-      if (hasMore && filter.view !== "asset_tree") target.append(moreButton(() => {
-        pager.more();
-        void region.refresh();
-      }));
-    },
+    render: (payload, target) => renderFindingsBody(target, { ctx, filter, payload, viewState, pager, region, onApply: apply }),
     onStale: ctx.onStale
   });
-  let counts = {};
-  async function loadStats() {
+  const loadStats = async () => {
     try {
       const stats = await ctx.api.callMCP("xsec.artex.findings.list", { view: "stats" });
-      counts = Object.fromEntries(severityCounts(stats?.by_severity ?? stats?.severity ?? stats).map((c) => [c.key, c.count]));
-      renderBar();
+      viewState.counts = Object.fromEntries(severityCounts(stats?.by_severity ?? stats?.severity ?? stats).map((c) => [c.key, c.count]));
+      renderToolbar(bar, { filter, counts: viewState.counts, onApply: apply });
     } catch (err) {
       ctx.onStale(err);
     }
-  }
-  function apply(change) {
-    Object.assign(filter, change);
-    pager.reset();
-    renderBar();
-    void region.reload();
-  }
-  function renderBar() {
-    if (bar.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
-    redraw(bar, [
-      tabs(VIEWS, filter.view, (view) => apply({ view }), { label: "发现视图", className: "ax-seg" }),
-      el("span", { class: "ax-spacer" }),
-      select(
-        [{ value: "", label: "全部严重度" }, ...SEVERITY_ORDER.map((key) => ({ value: key, label: counts[key] ? `${SEVERITY[key].label} ${counts[key]}` : SEVERITY[key].label }))],
-        filter.severity,
-        (severity) => apply({ severity }),
-        { label: "严重度" }
-      ),
-      searchInput(filter.query || filter.vulnclass, (query) => apply({ query, vulnclass: "" }), { label: "搜索发现" })
-    ]);
-  }
-  function groupRow(group) {
-    const inner = [
-      el("span", { class: "ax-row-sev" }, [severityBadge(group.severity)]),
-      el("span", { class: "ax-row-main" }, [el("span", { class: "ax-row-title", text: group.name })]),
-      el("span", { class: "ax-row-end" }, [el("span", { class: "ax-muted", text: `${group.count} 个` })])
-    ];
-    const nested = group.children.map(normalizeFinding).filter((f) => f.id);
-    if (nested.length > 0) return el("details", { class: "ax-group" }, [el("summary", { class: "ax-row" }, inner), findingList(ctx, nested, { showTask: true })]);
-    const change = group.kind ? { view: "flat", vulnclass: group.kind, query: "" } : { view: "flat", query: group.name, vulnclass: "" };
-    return el("button", { type: "button", class: "ax-row", onClick: () => apply(change) }, inner);
-  }
-  renderBar();
+  };
+  renderToolbar(bar, { filter, counts: viewState.counts, onApply: apply });
+  renderFilterChips(chips, { filter, onApply: apply });
   void region.reload();
   void loadStats();
   return {
@@ -1410,6 +1779,156 @@ function mountFindings(ctx, host) {
     },
     dispose: region.dispose
   };
+}
+function renderToolbar(bar, { filter, counts, onApply }) {
+  if (bar.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+  const sevOptions = [
+    { value: "", label: "全部严重度" },
+    ...SEVERITY_ORDER.map((key) => ({ value: key, label: counts[key] ? `${SEVERITY[key].label} ${counts[key]}` : SEVERITY[key].label }))
+  ];
+  const onSwitch = (view) => {
+    const patch = { view };
+    if (view === "groups") Object.assign(patch, { taskId: "", taskLabel: "" });
+    if (view === "asset_tree") Object.assign(patch, { assetScope: "", assetLabel: "" });
+    console.info("artex.findings.view", { view });
+    onApply(patch);
+  };
+  redraw(bar, [
+    tabs(VIEWS, filter.view, onSwitch, { label: "发现视图", className: "ax-seg" }),
+    el("span", { class: "ax-spacer" }),
+    select(sevOptions, filter.severity, (severity) => onApply({ severity }), { label: "严重度" }),
+    searchInput(filter.query, (query) => onApply({ query }), { label: "搜索发现" })
+  ]);
+}
+function renderFilterChips(host, { filter, onApply }) {
+  const active = [];
+  if (filter.view === "flat" && filter.taskId) {
+    active.push(chip(`任务：#${filter.taskId} ${filter.taskLabel}`, () => onApply({ taskId: "", taskLabel: "" }), { removeLabel: "清除任务筛选" }));
+  }
+  if (filter.view === "flat" && filter.assetScope) {
+    active.push(chip(`资产：${filter.assetLabel || filter.assetScope}`, () => onApply({ assetScope: "", assetLabel: "" }), { removeLabel: "清除资产筛选" }));
+  }
+  if (filter.vulnclass) {
+    active.push(chip(`类型：${filter.vulnclass}`, () => onApply({ vulnclass: "" }), { removeLabel: "清除类型筛选" }));
+  }
+  if (active.length === 0) {
+    clear(host);
+    host.className = "";
+    return;
+  }
+  host.className = "ax-chips";
+  host.replaceChildren(...active);
+}
+function renderFindingsBody(target, { ctx, filter, payload, viewState, pager, region, onApply }) {
+  const { items, hasMore } = payload;
+  if (items.length === 0) {
+    const filtered = hasActiveFilter(filter);
+    const clearAll = () => onApply({ query: "", severity: "", taskId: "", taskLabel: "", assetScope: "", assetLabel: "", vulnclass: "" });
+    target.append(emptyState(filtered ? "没有匹配的发现" : "ARTEX 还没有发现", {
+      action: filtered ? button("清空筛选", clearAll, { variant: "ghost" }) : null
+    }));
+    return;
+  }
+  if (filter.view === "flat") {
+    target.append(findingList(ctx, items.map(normalizeFinding), { showTask: true }));
+  } else if (filter.view === "groups") {
+    target.append(el("div", { class: "ax-rows" }, items.map((g) => taskGroupRow(g, onApply))));
+  } else {
+    viewState.treeRoots = items;
+    paintAssetTree(target, { roots: items, expanded: viewState.expanded, onApply });
+  }
+  if (hasMore && filter.view !== "asset_tree") target.append(moreButton(() => {
+    pager.more();
+    void region.refresh();
+  }));
+}
+function taskGroupRow(group, onApply) {
+  const drill = group.taskId ? { view: "flat", taskId: group.taskId, taskLabel: group.name, assetScope: "", assetLabel: "", vulnclass: "" } : { view: "flat", vulnclass: group.vulnclass, taskId: "", taskLabel: "", assetScope: "", assetLabel: "" };
+  return el("button", {
+    type: "button",
+    class: "ax-row",
+    "data-id": group.id,
+    onClick: () => {
+      console.info("artex.findings.drilldown", { from: "groups", taskId: group.taskId || void 0 });
+      onApply(drill);
+    }
+  }, [
+    el("span", { class: "ax-row-sev" }, [severityBadge(group.severity)]),
+    el("span", { class: "ax-row-main" }, [
+      el("span", { class: "ax-row-title", text: group.name, title: group.name }),
+      subline([
+        group.taskId && `#${group.taskId}`,
+        group.status && statusBadge(group.status),
+        group.time && el("span", { title: formatTime(group.time), text: relativeTime(group.time) })
+      ])
+    ]),
+    el("span", { class: "ax-row-end" }, [severityDots(group.counts), el("span", { class: "ax-muted", text: `${group.count} 个` })])
+  ]);
+}
+function paintAssetTree(target, { roots, expanded, onApply }) {
+  const rows = [];
+  const repaint = () => paintAssetTree(target, { roots, expanded, onApply });
+  const walk = (nodes, depth) => {
+    for (const node of nodes) {
+      const hasChildren = node.children.length > 0;
+      const isOpen = expanded.has(node.key) ? expanded.get(node.key) : depth < DEFAULT_OPEN_DEPTH;
+      rows.push(assetTreeRow(node, { depth, hasChildren, isOpen, expanded, onRepaint: repaint, onApply }));
+      if (hasChildren && isOpen) walk(node.children, depth + 1);
+    }
+  };
+  walk(roots, 0);
+  target.replaceChildren(el("div", { class: "ax-rows" }, rows));
+}
+function assetTreeRow(node, { depth, hasChildren, isOpen, expanded, onRepaint, onApply }) {
+  const toggle = hasChildren ? el("button", {
+    type: "button",
+    class: isOpen ? "ax-tree-toggle is-open" : "ax-tree-toggle",
+    "aria-label": isOpen ? `收起 ${node.label}` : `展开 ${node.label}`,
+    "aria-expanded": String(isOpen),
+    onClick: () => {
+      expanded.set(node.key, !isOpen);
+      onRepaint();
+    }
+  }, [icon("chevron", CHEVRON_SIZE)]) : el("span", { class: "ax-tree-spacer" });
+  const row2 = el("button", {
+    type: "button",
+    class: "ax-row",
+    "data-id": node.key,
+    onClick: () => {
+      console.info("artex.findings.drilldown", { from: "asset_tree", assetScope: node.key });
+      onApply({ view: "flat", assetScope: node.key, assetLabel: node.label, taskId: "", taskLabel: "", vulnclass: "" });
+    }
+  }, [
+    el("span", { class: "ax-row-main" }, [
+      el("span", { class: "ax-row-title", text: node.label, title: node.label }),
+      subline([
+        node.kind && badge(ASSET_TYPE[node.kind] ?? node.kind),
+        node.time && el("span", { title: formatTime(node.time), text: relativeTime(node.time) })
+      ])
+    ]),
+    el("span", { class: "ax-row-end" }, [severityDots(node.counts), el("span", { class: "ax-muted", text: `${node.count} 个` })])
+  ]);
+  return el("div", { class: "ax-tree-row", style: `padding-left:${depth * INDENT_PX}px;` }, [toggle, row2]);
+}
+function buildParams(filter, index, limit) {
+  return {
+    view: filter.view,
+    task_id: filter.view === "flat" && filter.taskId ? filter.taskId : void 0,
+    asset_scope: filter.view === "flat" && filter.assetScope ? filter.assetScope : void 0,
+    vulnclass: filter.vulnclass || void 0,
+    query: filter.query || void 0,
+    severity: filter.severity || void 0,
+    page: index + 1,
+    limit
+  };
+}
+function parseViewItems(view, result) {
+  if (view === "flat") return listOf(result, "items");
+  if (view === "groups") return normalizeFindingGroups(result);
+  return normalizeAssetTree(result);
+}
+function hasActiveFilter(filter) {
+  return Boolean(filter.query || filter.severity || filter.vulnclass || filter.view === "flat" && (filter.taskId || filter.assetScope));
 }
 
 // frontend-src/graph-views.js
@@ -1642,14 +2161,12 @@ function mountAssets(ctx, host) {
   };
 }
 function coverageBar(cov) {
-  if (cov.enabled === false) return el("div", { class: "ax-meter-row ax-muted", text: "这个任务没有开启覆盖统计" });
-  const tested = Number(cov.tested ?? NaN);
-  const total = Number(cov.denominator ?? NaN);
-  const pct = cov.pct === null || cov.pct === void 0 ? null : Math.max(0, Math.min(100, Number(cov.pct)));
+  const { enabled, pct, rounded, tested, total } = normalizeCoverage(cov);
+  if (!enabled) return el("div", { class: "ax-meter-row ax-muted", text: "这个任务没有开启覆盖统计" });
   if (pct === null) return el("div", { class: "ax-meter-row ax-muted", text: "还没有覆盖数据" });
   return el("div", { class: "ax-meter-row" }, [
-    el("strong", { text: `已覆盖 ${Math.round(pct)}%` }),
-    el("div", { class: "ax-meter", role: "meter", "aria-label": "资产覆盖率", "aria-valuenow": Math.round(pct), "aria-valuemin": 0, "aria-valuemax": 100 }, [el("span", { style: `width:${pct}%` })]),
+    el("strong", { text: `已覆盖 ${rounded}%` }),
+    el("div", { class: "ax-meter", role: "meter", "aria-label": "资产覆盖率", "aria-valuenow": rounded, "aria-valuemin": 0, "aria-valuemax": 100 }, [el("span", { style: `width:${pct}%` })]),
     Number.isFinite(tested) && Number.isFinite(total) ? el("span", { class: "ax-muted", text: `${tested} / ${total} 个资产` }) : null
   ]);
 }
@@ -1929,7 +2446,7 @@ function mountFeed(ctx, host, bar, taskId) {
   return region;
 }
 function nodeText(node) {
-  return String(node.payload || node.summary || node.title || node.text || `节点 ${node.id}`);
+  return parsePayloadText(node.payload, String(node.summary || node.title || node.text || `节点 ${node.id}`));
 }
 function feedItem(ctx, node) {
   const type = nodeType(node);
@@ -2122,7 +2639,7 @@ function mountTasks(ctx, host) {
           state.scope === "all" && task.bound && "本项目"
         ])
       ]),
-      el("span", { class: "ax-row-end" }, [statusBadge(task.status), severityDots(task.findings)])
+      el("span", { class: "ax-row-end" }, [statusBadge(task.status), severityDots2(task.findings)])
     ]);
   }
   function select2(taskId) {
@@ -2171,7 +2688,7 @@ function mountTasks(ctx, host) {
     }
   };
 }
-function severityDots(counts) {
+function severityDots2(counts) {
   if (counts.length === 0) return null;
   const text = counts.map((c) => `${lookup(SEVERITY, c.key).label} ${c.count}`).join("，");
   return el("span", { class: "ax-sev-dots", title: text, "aria-label": text }, counts.map((c) => el("span", { class: `is-${lookup(SEVERITY, c.key).tone}` }, [String(c.count)])));
@@ -2710,8 +3227,40 @@ button, textarea, input, select { font: inherit; color: inherit; }
 }
 `;
 
+// frontend-src/styles-extra.js
+var extraStyles = `
+.ax-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 12px 6px; }
+.ax-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 9px; border: 1px solid var(--ui-border); border-radius: 999px; background: var(--ui-subtle); color: var(--ui-text); font-size: var(--ui-font-sm); }
+.ax-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.ax-chip-x { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ui-muted); cursor: pointer; }
+.ax-chip-x:hover { background: var(--ui-hover); color: var(--ui-text); }
+
+.ax-tree-row { display: flex; align-items: center; gap: 4px; }
+.ax-tree-row > .ax-row { flex: 1; min-width: 0; }
+.ax-tree-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--ui-muted); cursor: pointer; }
+.ax-tree-toggle:hover { background: var(--ui-subtle); color: var(--ui-text); }
+.ax-tree-toggle.is-open .ax-icon { transform: rotate(90deg); }
+.ax-tree-spacer { flex: 0 0 26px; }
+
+.ax-row-title.is-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; }
+.ax-chat-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--ui-hairline); min-height: 46px; }
+.ax-chat-head h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ax-chat-head .ax-select { width: auto; max-width: 180px; }
+.ax-session-pick { display: flex; flex-direction: column; gap: 10px; }
+.ax-session-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px 6px; border-bottom: 1px solid var(--ui-hairline); }
+.ax-session-current { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 200px; font-size: var(--ui-font-sm); color: var(--ui-muted); }
+.ax-session-current strong { color: var(--ui-text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (min-width: 720px) {
+  .ax-split.is-chat { grid-template-columns: 270px minmax(0, 1fr); }
+  .ax-split.is-chat .ax-side, .ax-split.is-chat.has-task .ax-side { display: flex; border-right: 1px solid var(--ui-hairline); }
+  .ax-split.is-chat .ax-detail { display: flex; }
+  .ax-split.is-chat .ax-only-narrow { display: none; }
+}
+`;
+
 // frontend-src/styles.js
-var styles = `${themeStyles}
+var styles = `${themeStyles}${extraStyles}
 .ax-shell { display: flex; flex-direction: column; height: 100vh; min-height: 0; background: var(--ui-surface); }
 .ax-body { flex: 1; min-height: 0; display: flex; }
 .ax-body > * { flex: 1; min-width: 0; }

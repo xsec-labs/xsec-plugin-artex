@@ -5,6 +5,7 @@ import { icon } from "./icons.js";
 import { DECISION_SOURCE, INTERCEPT_STATUS, NODE_STATE, NODE_TYPE, formatCount, formatTime, lookup, nodeType, relativeTime } from "./labels.js";
 import { listOf, pendingOf, tokenSum } from "./model.js";
 import { createPager, createRegion, moreButton } from "./region.js";
+import { parsePayloadText } from "./view-models.js";
 
 const VIEWS = [{ id: "feed", label: "动态" }, { id: "graph", label: "探索链路" }, { id: "approvals", label: "审批记录" }];
 const FEED_PAGE = 30;
@@ -118,7 +119,7 @@ function mountFeed(ctx, host, bar, taskId) {
 }
 
 export function nodeText(node) {
-  return String(node.payload || node.summary || node.title || node.text || `节点 ${node.id}`);
+  return parsePayloadText(node.payload, String(node.summary || node.title || node.text || `节点 ${node.id}`));
 }
 
 function feedItem(ctx, node) {
