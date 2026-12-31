@@ -1,7 +1,8 @@
 import { themeStyles } from "./theme.js";
+import { extraStyles } from "./styles-extra.js";
 
 // 任务页从 900px 起左右分栏；更窄时列表和详情各占一屏，用返回键切换。
-export const styles = `${themeStyles}
+export const styles = `${themeStyles}${extraStyles}
 .ax-shell { display: flex; flex-direction: column; height: 100vh; min-height: 0; background: var(--ui-surface); }
 .ax-body { flex: 1; min-height: 0; display: flex; }
 .ax-body > * { flex: 1; min-width: 0; }

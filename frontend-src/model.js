@@ -131,22 +131,6 @@ export function latestRetest(retests) {
   return listOf(retests, "retests").reduce((best, item) => (!best || Number(item.id) > Number(best.id) ? item : best), null);
 }
 
-// 分组视图（按类型、按资产）的返回结构没有写死：取名字、数量和下面挂着的发现。
-export function normalizeGroups(result) {
-  return listOf(result, "items", "groups", "tree", "assets").map((group) => {
-    const children = listOf(group, "findings", "items", "children");
-    return {
-      raw: group,
-      id: String(group.key || group.vulnclass || group.asset || group.host || group.name || group.title || group.label || ""),
-      name: String(group.name || group.title || group.vulnclass || group.asset || group.label || group.host || group.key || "未分类"),
-      kind: String(group.vulnclass || ""),
-      count: Number(group.count ?? group.total ?? children.length),
-      severity: severityKey(group.severity || group.max_severity),
-      children,
-    };
-  });
-}
-
 export function assetValue(asset) {
   if (asset.url) return asset.url;
   if (asset.domain) return asset.port ? `${asset.domain}:${asset.port}` : asset.domain;

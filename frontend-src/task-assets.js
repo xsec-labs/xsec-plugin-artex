@@ -5,6 +5,7 @@ import { renderCoverageGraph } from "./graph-views.js";
 import { ASSET_TYPE, NODE_STATE, formatCount, lookup } from "./labels.js";
 import { assetValue, listOf, normalizeFinding } from "./model.js";
 import { createPager, createRegion, moreButton } from "./region.js";
+import { normalizeCoverage } from "./view-models.js";
 
 const VIEWS = [{ id: "list", label: "列表" }, { id: "coverage", label: "覆盖图" }];
 
@@ -115,14 +116,12 @@ export function mountAssets(ctx, host) {
 }
 
 function coverageBar(cov) {
-  if (cov.enabled === false) return el("div", { class: "ax-meter-row ax-muted", text: "这个任务没有开启覆盖统计" });
-  const tested = Number(cov.tested ?? NaN);
-  const total = Number(cov.denominator ?? NaN);
-  const pct = cov.pct === null || cov.pct === undefined ? null : Math.max(0, Math.min(100, Number(cov.pct)));
+  const { enabled, pct, rounded, tested, total } = normalizeCoverage(cov);
+  if (!enabled) return el("div", { class: "ax-meter-row ax-muted", text: "这个任务没有开启覆盖统计" });
   if (pct === null) return el("div", { class: "ax-meter-row ax-muted", text: "还没有覆盖数据" });
   return el("div", { class: "ax-meter-row" }, [
-    el("strong", { text: `已覆盖 ${Math.round(pct)}%` }),
-    el("div", { class: "ax-meter", role: "meter", "aria-label": "资产覆盖率", "aria-valuenow": Math.round(pct), "aria-valuemin": 0, "aria-valuemax": 100 }, [el("span", { style: `width:${pct}%` })]),
+    el("strong", { text: `已覆盖 ${rounded}%` }),
+    el("div", { class: "ax-meter", role: "meter", "aria-label": "资产覆盖率", "aria-valuenow": rounded, "aria-valuemin": 0, "aria-valuemax": 100 }, [el("span", { style: `width:${pct}%` })]),
     Number.isFinite(tested) && Number.isFinite(total) ? el("span", { class: "ax-muted", text: `${tested} / ${total} 个资产` }) : null,
   ]);
 }

@@ -4,10 +4,19 @@ import { readFileSync, readdirSync } from "node:fs";
 import { groupSteps } from "../frontend-src/chat-panel.js";
 import { explainError } from "../frontend-src/errors.js";
 import { formatCount, parseTime, relativeTime } from "../frontend-src/labels.js";
-import { listOf, nextStep, normalizeGroups, parseTaskList, retestOutcome, sortBySeverity } from "../frontend-src/model.js";
+import { listOf, nextStep, parseTaskList, retestOutcome, sortBySeverity } from "../frontend-src/model.js";
 import { createPager } from "../frontend-src/region.js";
 import { createHostAPI, unwrapMCPResult } from "../frontend-src/rpc.js";
 import { isLoopback } from "../frontend-src/settings-view.js";
+import {
+  normalizeAssetTree,
+  normalizeConversations,
+  normalizeCoverage,
+  normalizeFindingGroups,
+  parseIntent,
+  parsePayloadText,
+  sortIntents,
+} from "../frontend-src/view-models.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const [running, done] = parseTaskList({
@@ -62,7 +71,76 @@ test("lists are read from bare arrays and from nested wrappers", () => {
   assert.deepEqual(listOf([1], "items"), [1]);
   assert.deepEqual(listOf({ tasks: { tasks: [2] } }, "tasks"), [2]);
   assert.deepEqual(listOf(null, "tasks"), []);
-  assert.equal(normalizeGroups({ items: [{ asset: "a.example", findings: [{ id: 1 }, { id: 2 }] }] })[0].count, 2);
+});
+
+test("coverage converts 0-1 ratio to 0-100 percentage accurately", () => {
+  assert.equal(normalizeCoverage({ enabled: true, pct: 11 / 19, tested: 11, denominator: 19 }).rounded, 58);
+  assert.equal(normalizeCoverage({ enabled: true, pct: 0.01, tested: 1, denominator: 100 }).rounded, 1);
+  assert.equal(normalizeCoverage({ enabled: true, pct: 0, tested: 0, denominator: 10 }).rounded, 0);
+  assert.equal(normalizeCoverage({ enabled: true, pct: 1, tested: 10, denominator: 10 }).rounded, 100);
+  assert.equal(normalizeCoverage({ enabled: false }).enabled, false);
+  assert.equal(normalizeCoverage({ enabled: true, pct: null }).pct, null);
+});
+
+test("finding groups parse task-grouped ARTEX rows and fail fast on invalid rows", () => {
+  const groups = normalizeFindingGroups({
+    items: [
+      { task_id: 176, task_name: "", task_description: "门户深度JS渗透测试", task_status: "running", count: 3, critical: 1, high: 2, medium: 0, low: 0 },
+    ],
+  });
+  assert.deepEqual([groups[0].taskId, groups[0].name, groups[0].severity, groups[0].count], ["176", "门户深度JS渗透测试", "critical", 3]);
+  assert.throws(() => normalizeFindingGroups({ items: [{ count: 5 }] }), /缺少任务或类别标识/);
+});
+
+test("asset tree builds hierarchy from out-of-order nodes and fails fast without key", () => {
+  const roots = normalizeAssetTree({
+    nodes: [
+      { key: "a:2", parent: "c:1", kind: "root_domain", label: "example.com", total: 10, high: 4, medium: 6 },
+      { key: "c:1", kind: "company", label: "示例单位", total: 10, high: 4, medium: 6 },
+      { key: "a:3", parent: "a:2", kind: "subdomain", label: "api.example.com", total: 6, high: 4, medium: 2 },
+    ],
+  });
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0].key, "c:1");
+  assert.equal(roots[0].children[0].key, "a:2");
+  assert.equal(roots[0].children[0].children[0].key, "a:3");
+  assert.throws(() => normalizeAssetTree({ nodes: [{ total: 3 }] }), /缺少 key/);
+});
+
+test("conversations separate user threads from Chinese and English tool triggers", () => {
+  const { conversations, agents } = normalizeConversations({
+    conversations: {
+      conversations: [
+        { id: 30, agent_key: "reporter", title: "工具触发 · report_finding · task#130", updated_at: "2026-12-31T14:30:00Z" },
+        { id: 29, agent_key: "reporter", title: "Tool trigger · report_finding · task#52", updated_at: "2026-12-31T14:20:00Z" },
+        { id: 28, agent_key: "auto", title: "针对以下资产做深度动态分析", updated_at: "2026-12-31T14:00:00Z" },
+      ],
+    },
+    agents: {
+      agents: [
+        { key: "planner", name: "规划", role: "planner", enabled: true },
+        { key: "auto", name: "Auto", role: "assistant", enabled: true },
+        { key: "pentest", name: "渗透测试", role: "assistant", enabled: true },
+      ],
+    },
+  });
+  assert.deepEqual(conversations.filter((c) => !c.triggered).map((c) => c.id), ["28"]);
+  assert.deepEqual(conversations.filter((c) => c.triggered).map((c) => [c.id, c.taskId]), [["30", "130"], ["29", "52"]]);
+  assert.deepEqual(agents.map((a) => a.value), ["auto", "pentest"]);
+});
+
+test("intents extract summary and vulnclass from JSON payload and sort running first", () => {
+  const list = sortIntents([
+    parseIntent({ id: 10, state: "done", payload: "普通文本意图" }),
+    parseIntent({ id: 11, state: "running", payload: JSON.stringify({ summary: "检查 SQLi 接口", vulnclass: "sqli" }) }),
+    parseIntent({ id: 12, state: "open", payload: JSON.stringify({ summary: "审计前端 JS" }) }),
+  ]);
+  assert.deepEqual(list.map((i) => [i.id, i.summary, i.vulnclass]), [
+    ["11", "检查 SQLi 接口", "sqli"],
+    ["12", "审计前端 JS", ""],
+    ["10", "普通文本意图", ""],
+  ]);
+  assert.equal(parsePayloadText('{"summary":"已解析"}'), "已解析");
 });
 
 test("known failures get a Chinese title and keep the original text", () => {

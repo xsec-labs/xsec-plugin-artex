@@ -98,14 +98,22 @@ export function select(options, value, onChange, { label }) {
   return node;
 }
 
-export function searchInput(value, onSearch, { label }) {
+export function searchInput(value, onSearch, { label, live = false } = {}) {
   const input = el("input", {
     class: "ax-input", type: "search", value, placeholder: label, "aria-label": label,
     onKeydown: (event) => { if (event.key === "Enter" && !event.isComposing) onSearch(input.value.trim()); },
+    onInput: live ? () => onSearch(input.value.trim()) : undefined,
     // 点输入框里的清除按钮时，WebKit 和 Chromium 发 search 事件。
     onSearch: () => { if (input.value === "") onSearch(""); },
   });
   return el("div", { class: "ax-search" }, [icon("search", 15), input]);
+}
+
+export function chip(label, onRemove, { removeLabel = `清除${label}` } = {}) {
+  return el("span", { class: "ax-chip" }, [
+    el("span", { class: "ax-chip-text", text: label, title: label }),
+    el("button", { type: "button", class: "ax-chip-x", "aria-label": removeLabel, title: removeLabel, onClick: onRemove }, [icon("close", 12)]),
+  ]);
 }
 
 export function emptyState(title, { detail = "", action = null } = {}) {

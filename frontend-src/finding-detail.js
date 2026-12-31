@@ -12,6 +12,13 @@ export function severityBadge(severity) {
   return severity ? statusBadge(lookup(SEVERITY, severity)) : null;
 }
 
+export function severityDots(counts) {
+  if (!counts || counts.length === 0) return null;
+  const text = counts.map((c) => `${lookup(SEVERITY, c.key).label} ${c.count}`).join("，");
+  return el("span", { class: "ax-sev-dots", title: text, "aria-label": text }, counts.map((c) =>
+    el("span", { class: `is-${lookup(SEVERITY, c.key).tone}` }, [String(c.count)])));
+}
+
 export function findingList(ctx, findings, { retests = new Map(), showTask = false, contextTaskId = "" } = {}) {
   return el("div", { class: "ax-rows" }, sortBySeverity(findings).map((finding) => {
     const retest = latestRetest(retests.get(finding.id));

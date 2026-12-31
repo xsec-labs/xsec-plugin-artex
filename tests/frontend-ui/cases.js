@@ -95,10 +95,39 @@ const CASES = [
     expect(input.value === "只测读接口", "没发出的内容应该还在");
     p.root.querySelector(".ax-composer button").click();
     await p.until("消息发出", () => p.calls("xsec.artex.tasks.main-message.send")[0]?.message === "只测读接口");
-    const sessions = p.root.querySelector(".ax-toolbar select");
-    sessions.value = "intent:41";
-    sessions.dispatchEvent(new Event("change"));
+    await p.click("子任务");
+    await p.until("子任务抽屉显示解析后的摘要", () => text(p.drawer()).includes("交叉访问订单"));
+    await p.fill('.ax-drawer input[type="search"]', "交叉访问");
+    await p.until("过滤出单条子任务", () => p.drawer().querySelectorAll(".ax-row").length === 1);
+    p.drawer().querySelector(".ax-row").click();
     await p.until("只读提示", () => text(p.root.querySelector(".ax-composer")).includes("只能查看"));
+  } },
+  { name: "发现按任务和按资产正常展示并下钻，搜索框不被污染，覆盖率按 0-1 比例换算", async run(p) {
+    await p.row(0);
+    await p.tab("资产");
+    await p.until("覆盖率显示 60%", () => text(p.root.querySelector(".ax-meter-row")).includes("已覆盖 60%"));
+    (await p.until("顶部发现页签", () => [...p.root.querySelectorAll(".ax-nav [role=tab]")].find((t) => text(t) === "发现"))).click();
+    await p.tab("按任务");
+    await p.until("按任务展示真实任务名", () => text(p.root).includes("客户门户授权测试") && !text(p.root).includes("未分类"));
+    await p.row(0);
+    await p.until("按任务下钻带出筛选标签", () => text(p.root.querySelector(".ax-chips")).includes("任务：#12"));
+    expect(p.root.querySelector('.ax-toolbar input[type="search"]').value === "", "搜索框不应该被下钻条件污染");
+    expect(p.calls("xsec.artex.findings.list").at(-1)?.task_id === "12", "应按 task_id 过滤列表");
+    await p.tab("按资产");
+    await p.until("按资产展示树节点", () => text(p.root).includes("示例客户") && text(p.root).includes("portal.example.com"));
+    p.root.querySelector('.ax-row[data-id="a:501"]').click();
+    await p.until("按资产下钻带出筛选标签", () => text(p.root.querySelector(".ax-chips")).includes("资产：portal.example.com"));
+    expect(p.calls("xsec.artex.findings.list").at(-1)?.asset_scope === "a:501", "应按 asset_scope 过滤列表");
+  } },
+  { name: "对话默认展示我的对话并支持搜索和切换工具触发", async run(p) {
+    await p.tab("对话");
+    await p.until("默认打开用户自己的对话", () => text(p.root.querySelector(".ax-chat-head h2")).includes("对比两次订单接口测试的差异"));
+    expect(!text(p.root.querySelector(".ax-side")).includes("report_finding"), "我的对话里不该混入工具触发记录");
+    await p.fill('.ax-side input[type="search"]', "弱口令");
+    await p.until("搜索命中用户对话", () => p.root.querySelectorAll(".ax-side .ax-row").length === 1);
+    await p.tab("工具触发");
+    await p.fill('.ax-side input[type="search"]', "");
+    await p.until("工具触发分组可见", () => text(p.root.querySelector(".ax-side")).includes("report_finding"));
   } },
   { name: "一块内容加载失败时说明原因，重试后恢复", async run(p) {
     p.host.fail("xsec.artex.traffic.list", "connect: connection refused");
